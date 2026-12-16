@@ -40,26 +40,27 @@ prints the key source and connectivity.
 
 ## Workflow: resolve, then fetch
 
-Prefer this two-step recipe. It uses the v2 endpoints exclusively and has
-predictable resolution. (`c7search ask "..."` does both in one shot but
-uses free-form v1 search and can drift to a different library on ambiguous
-phrasing — e.g. "register a tool in fastmcp" can resolve to a Go DI
-library because "register tool" matches it strongly there.)
+Prefer this two-step recipe: it lets you see the candidates before you
+fetch. Context7 searches by **library name**, so always give one.
+(`c7search ask --library <name> "<question>"` does both steps in one. Without
+`--library`, `ask` guesses the name from the question and can pick a
+different library — e.g. a React question without `--library react` can
+resolve to an unrelated library.)
 
-**Step 1 — resolve the library ID.** Use `--library-name` when you know
-the name; the positional argument becomes the relevance topic:
+**Step 1 — resolve the library ID.** The first argument is the library
+name; the words after it are the question, which Context7 uses to rank
+the results:
 
 ```bash
-c7search resolve --library-name <name> "<topic>" --json --limit 1 | jq -r '.[0].id'
+c7search resolve <name> "<question>" --json --limit 1 | jq -r '.[0].id'
 ```
 
-Returns an ID like `/vercel/next.js`. For free-form lookups where you
-don't know the library name, omit `--library-name` and inspect the top
-results before fetching — that path ranks by trust score and can surface
-high-trust hits for unrelated libraries:
+Returns an ID like `/vercel/next.js`. Results come in Context7's ranking
+order. When the top hit may be a mirror or a different library, inspect a
+few before fetching:
 
 ```bash
-c7search resolve "<query>" --json --limit 5 | jq '.[] | {id, trustScore, totalSnippets, stars}'
+c7search resolve <name> "<question>" --json --limit 5 | jq '.[] | {id, trustScore, totalSnippets, stars}'
 ```
 
 **Step 2 — fetch docs.** Pass the resolved ID and the question. The question is required (exit `4` without it):
@@ -73,16 +74,14 @@ c7search docs "<library-id>" "<question>"
 **Two-step lookup (Next.js app-router middleware):**
 
 ```bash
-LIB=$(c7search resolve --library-name "next.js" "app router middleware" --json --limit 1 \
-        | jq -r '.[0].id')
+LIB=$(c7search resolve next.js "app router middleware" --json --limit 1 | jq -r '.[0].id')
 c7search docs "$LIB" "middleware"
 ```
 
 **Filter by language before ingesting (only TypeScript snippets):**
 
 ```bash
-LIB=$(c7search resolve --library-name "next.js" "server actions" --json --limit 1 \
-        | jq -r '.[0].id')
+LIB=$(c7search resolve next.js "server actions" --json --limit 1 | jq -r '.[0].id')
 c7search docs "$LIB" "server actions" --json \
   | jq '.snippets[] | select(.codeLanguage | test("typescript|ts"))'
 ```

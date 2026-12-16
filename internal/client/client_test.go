@@ -23,13 +23,18 @@ func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *httptest.Server)
 	return c, srv
 }
 
+// Search calls GET /api/v2/libs/search?libraryName=X&query=Y (OpenAPI
+// 2.0.0). The v1 /api/v1/search endpoint is gone from the public spec.
 func TestSearch_Happy(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/search" {
+		if r.URL.Path != "/api/v2/libs/search" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		if r.URL.Query().Get("query") != "next.js" {
-			t.Errorf("unexpected query: %s", r.URL.Query().Get("query"))
+		if got := r.URL.Query().Get("libraryName"); got != "next.js" {
+			t.Errorf("libraryName: %q", got)
+		}
+		if got := r.URL.Query().Get("query"); got != "app router" {
+			t.Errorf("query: %q", got)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer ctx7sk-test-deadbeef-key" {
 			t.Errorf("missing/wrong bearer: %q", got)
@@ -39,47 +44,60 @@ func TestSearch_Happy(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"results":[
-			{"id":"/vercel/next.js","title":"Next.js","trustScore":10,"totalSnippets":2201,"stars":131745},
-			{"id":"/foo/bar","title":"Foo","trustScore":5}
-		]}`))
+			{"id":"/vercel/next.js","title":"Next.js","trustScore":9.7,"totalSnippets":9011,"stars":131745},
+			{"id":"/websites/nextjs","title":"Next.js","trustScore":10}
+		],"searchFilterApplied":false}`))
 	})
 
-	libs, err := c.Search(context.Background(), "next.js")
+	libs, err := c.Search(context.Background(), "next.js", "app router")
 	if err != nil {
 		t.Fatalf("Search returned: %v", err)
 	}
-	if len(libs) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(libs))
-	}
-	if libs[0].ID != "/vercel/next.js" || libs[0].TrustScore != 10 {
-		t.Errorf("first result mismatch: %+v", libs[0])
+	// Server order is the LLM relevance ranking: it must be kept.
+	if len(libs) != 2 || libs[0].ID != "/vercel/next.js" || libs[1].ID != "/websites/nextjs" {
+		t.Fatalf("order not preserved: %+v", libs)
 	}
 }
 
-// T12: v2 search exposes the libraryName/query split that the public skill
-// at github.com/intellectronica/agent-skills/skills/context7 documents.
-// Path: /api/v2/libs/search?libraryName=X&query=Y.
-func TestSearchV2_Happy(t *testing.T) {
+// The spec marks query required (minLength 1). With no question, the
+// library name is the question, so the request is always valid.
+func TestSearch_NoQuery_SendsName(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v2/libs/search" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		if r.URL.Query().Get("libraryName") != "react" {
-			t.Errorf("libraryName: %s", r.URL.Query().Get("libraryName"))
-		}
-		if r.URL.Query().Get("query") != "hooks" {
-			t.Errorf("query: %s", r.URL.Query().Get("query"))
+		if got := r.URL.Query().Get("query"); got != "react" {
+			t.Errorf("query: %q, want the library name", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"results":[{"id":"/websites/react_dev_reference","title":"React","trustScore":9}]}`))
+		_, _ = w.Write([]byte(`{"results":[]}`))
 	})
-
-	libs, err := c.SearchV2(context.Background(), "react", "hooks")
-	if err != nil {
-		t.Fatalf("SearchV2: %v", err)
+	if _, err := c.Search(context.Background(), "react", "  "); err != nil {
+		t.Fatalf("Search: %v", err)
 	}
-	if len(libs) != 1 || libs[0].ID != "/websites/react_dev_reference" {
-		t.Errorf("unexpected: %+v", libs)
+}
+
+func TestSearch_EmptyName_NoRequest(t *testing.T) {
+	var calls int
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
+	_, err := c.Search(context.Background(), " ", "hooks")
+	if !errors.Is(err, ErrBadRequest) {
+		t.Errorf("expected ErrBadRequest, got %v", err)
+	}
+	if calls != 0 {
+		t.Errorf("expected no request, got %d", calls)
+	}
+}
+
+func TestVerify_UsesV2Search(t *testing.T) {
+	var path string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	})
+	if err := c.Verify(context.Background()); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if path != "/api/v2/libs/search" {
+		t.Errorf("Verify path: %s", path)
 	}
 }
 
@@ -90,54 +108,9 @@ func TestSearch_Unauthorized(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"invalid_api_key","message":"Invalid API key"}`))
 	})
 
-	_, err := c.Search(context.Background(), "x")
+	_, err := c.Search(context.Background(), "x", "")
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized, got %v", err)
-	}
-}
-
-func TestDocs_TextHappy(t *testing.T) {
-	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/vercel/next.js" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		if r.URL.Query().Get("type") != "txt" {
-			t.Errorf("expected type=txt, got %s", r.URL.Query().Get("type"))
-		}
-		if r.URL.Query().Get("topic") != "routing" {
-			t.Errorf("expected topic=routing, got %s", r.URL.Query().Get("topic"))
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = w.Write([]byte("# Next.js\n## Routing\n..."))
-	})
-
-	doc, err := c.Docs(context.Background(), "/vercel/next.js", DocsOptions{Topic: "routing", Tokens: 500, Format: "txt"})
-	if err != nil {
-		t.Fatalf("Docs: %v", err)
-	}
-	if !strings.HasPrefix(doc.Body, "# Next.js") {
-		t.Errorf("unexpected body: %q", doc.Body)
-	}
-	if doc.Format != "txt" {
-		t.Errorf("expected format txt, got %s", doc.Format)
-	}
-}
-
-func TestDocs_JSONHappy(t *testing.T) {
-	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("type") != "json" {
-			t.Errorf("expected type=json")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"codeSnippets":[{"codeTitle":"hello","codeLanguage":"go","codeList":[{"language":"go","code":"package main"}]}]}`))
-	})
-
-	doc, err := c.Docs(context.Background(), "vercel/next.js", DocsOptions{Format: "json"})
-	if err != nil {
-		t.Fatalf("Docs: %v", err)
-	}
-	if len(doc.Snippets) != 1 || doc.Snippets[0].CodeTitle != "hello" {
-		t.Errorf("unexpected snippets: %+v", doc.Snippets)
 	}
 }
 
@@ -211,8 +184,7 @@ func TestDocsV2_EmptyTopic_NoRequest(t *testing.T) {
 	}
 }
 
-// /v2/context has no `tokens` parameter; sending one is a no-op that
-// misleads the reader of a --debug log. DocsV2 must not send it.
+// /v2/context has no `tokens` parameter. DocsV2 must not send one.
 func TestDocsV2_NoTokensParam(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("tokens") {
@@ -221,7 +193,7 @@ func TestDocsV2_NoTokensParam(t *testing.T) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte("ok"))
 	})
-	if _, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Topic: "x", Tokens: 4000}); err != nil {
+	if _, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Topic: "x"}); err != nil {
 		t.Fatalf("DocsV2: %v", err)
 	}
 }
@@ -234,7 +206,7 @@ func TestDocs_NotFoundPlainText(t *testing.T) {
 		_, _ = w.Write([]byte("Library /does/not-exist not found."))
 	})
 
-	_, err := c.Docs(context.Background(), "/does/not-exist", DocsOptions{})
+	_, err := c.DocsV2(context.Background(), "/does/not-exist", DocsOptions{Topic: "x"})
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
@@ -262,7 +234,7 @@ func TestDocs_RetriesOn500(t *testing.T) {
 		HTTPClient: srv.Client(),
 		MaxRetries: 2,
 	})
-	doc, err := c.Docs(context.Background(), "vercel/next.js", DocsOptions{})
+	doc, err := c.DocsV2(context.Background(), "vercel/next.js", DocsOptions{Topic: "x"})
 	if err != nil {
 		t.Fatalf("expected success after retry, got %v", err)
 	}

@@ -2,9 +2,9 @@ package client
 
 import "time"
 
-// Library is a single search hit from /api/v1/search. Field names mirror the
-// JSON returned by Context7 verbatim — see .notes/api-probes.md for the
-// captured shape.
+// Library is a single search hit from /api/v2/libs/search. Field names
+// mirror the JSON returned by Context7 verbatim; testdata/search-v2-cobra.json
+// is a recorded response.
 type Library struct {
 	ID             string    `json:"id"`
 	Title          string    `json:"title"`
@@ -18,9 +18,6 @@ type Library struct {
 	TrustScore     float64   `json:"trustScore"`
 	BenchmarkScore float64   `json:"benchmarkScore"`
 	Versions       []string  `json:"versions"`
-	Score          float64   `json:"score"`
-	VIP            bool      `json:"vip"`
-	Verified       bool      `json:"verified"`
 }
 
 // searchResponse is the on-the-wire envelope; callers receive []Library.
@@ -32,7 +29,6 @@ type searchResponse struct {
 // DocsOptions tunes a get-library-docs request.
 type DocsOptions struct {
 	Topic  string // required by DocsV2 (sent as `query`)
-	Tokens int    // v1 Docs only; /v2/context has no token budget
 	Format string // "txt" (default), "md" (alias of txt at the API level), or "json"
 }
 
