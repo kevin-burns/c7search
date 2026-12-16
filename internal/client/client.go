@@ -79,7 +79,12 @@ func New(opts Options) *Client {
 		c.log = slog.New(discardHandler{})
 	}
 	if c.httpClient == nil {
-		c.httpClient = &http.Client{}
+		// Never follow a redirect: a 301 from /v2/context is an answer
+		// (library_redirected) that the caller must see, and following a
+		// Location elsewhere would hide it.
+		c.httpClient = &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	if c.baseURL == "" {
 		c.baseURL = DefaultBaseURL
@@ -158,7 +163,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			return resp, body, lastErr
 		}
 
-		if resp.StatusCode >= 400 {
+		if resp.StatusCode >= 300 {
 			return resp, body, mapStatusError(resp, body)
 		}
 
@@ -206,11 +211,17 @@ func mapStatusError(resp *http.Response, body []byte) error {
 	// JSON errors carry a structured message
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		var je struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
+			Error       string `json:"error"`
+			Message     string `json:"message"`
+			RedirectURL string `json:"redirectUrl"`
 		}
-		if json.Unmarshal(body, &je) == nil && je.Message != "" {
-			msg = je.Message
+		if json.Unmarshal(body, &je) == nil {
+			if je.Message != "" {
+				msg = je.Message
+			}
+			if resp.StatusCode >= 300 && resp.StatusCode < 400 && je.RedirectURL != "" {
+				return &MovedError{To: je.RedirectURL, Message: redact.RedactBearer(redact.RedactURL(msg))}
+			}
 		}
 	}
 
@@ -233,6 +244,9 @@ func mapStatusError(resp *http.Response, body []byte) error {
 		return fmt.Errorf("%s (retry-after=%s): %w", msg, retry, ErrRateLimited)
 	case resp.StatusCode >= 500:
 		return fmt.Errorf("%s: %w", msg, ErrServer)
+	case resp.StatusCode < 400:
+		// A redirect without a redirectUrl: not the caller's mistake.
+		return fmt.Errorf("unexpected redirect (HTTP %d): %s: %w", resp.StatusCode, msg, ErrServer)
 	default:
 		return fmt.Errorf("%s: %w", msg, ErrBadRequest)
 	}

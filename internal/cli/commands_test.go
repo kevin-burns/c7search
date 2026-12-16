@@ -609,3 +609,107 @@ func TestVersionCmd_PrintsBuild(t *testing.T) {
 		t.Errorf("unexpected version output: %q", stdout.String())
 	}
 }
+
+// ---- version, language, redirect -------------------------------------------
+
+func TestDocsAsk_TagAndLanguage(t *testing.T) {
+	cases := map[string][]string{
+		"docs": {"--no-cache", "docs", "/vercel/next.js", "routing", "--tag", "15.0.0", "--language", "TypeScript"},
+		"ask":  {"--no-cache", "ask", "--library", "next.js", "routing", "--tag", "15.0.0", "--language", "TypeScript"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			var version, language string
+			f.handle(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v2/libs/search" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"results":[{"id":"/vercel/next.js","trustScore":9}]}`))
+					return
+				}
+				version = r.URL.Query().Get("version")
+				language = r.URL.Query().Get("language")
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("ok"))
+			})
+			var stderr bytes.Buffer
+			if exit := run(&bytes.Buffer{}, &stderr, args); exit != 0 {
+				t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+			}
+			if version != "15.0.0" || language != "TypeScript" {
+				t.Errorf("version=%q language=%q", version, language)
+			}
+		})
+	}
+}
+
+// The cache key must include --tag and --language: docs for v15 must not
+// be served from the slot of v16.
+func TestDocs_TagAndLanguage_InCacheKey(t *testing.T) {
+	f := newFakeAPI(t)
+	calls := 0
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	for _, extra := range [][]string{nil, {"--tag", "15"}, {"--tag", "16"}, {"--tag", "16", "--language", "Go"}, {"--tag", "16"}} {
+		args := append([]string{"docs", "/vercel/next.js", "routing"}, extra...)
+		if exit := run(&bytes.Buffer{}, &bytes.Buffer{}, args); exit != 0 {
+			t.Fatalf("%v: exit %d", extra, exit)
+		}
+	}
+	if calls != 4 {
+		t.Errorf("upstream calls %d, want 4 (the repeated --tag 16 comes from the cache)", calls)
+	}
+}
+
+// docs --json adds the served version when the API reports one. Additive:
+// libraryId, format and snippets stay.
+func TestDocs_JSONIncludesVersion(t *testing.T) {
+	f := newFakeAPI(t)
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"libraryId":"/vercel/next.js@15.0.0",
+			"version":{"libraryId":"/vercel/next.js/v15.0.8","requested":"15.0.0","served":"v15.0.8","status":"verified"},
+			"codeSnippets":[{"codeTitle":"t","codeLanguage":"ts","codeList":[]}],"infoSnippets":[]}`))
+	})
+	var stdout bytes.Buffer
+	if exit := run(&stdout, &bytes.Buffer{}, []string{"--json", "docs", "/vercel/next.js", "middleware", "--tag", "15.0.0"}); exit != 0 {
+		t.Fatalf("exit %d", exit)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	v, ok := got["version"].(map[string]any)
+	if !ok || v["served"] != "v15.0.8" || v["status"] != "verified" {
+		t.Errorf("version: %+v", got["version"])
+	}
+	for _, k := range []string{"libraryId", "format", "snippets"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing %q", k)
+		}
+	}
+}
+
+func TestDocs_Redirected_PrintsNewID(t *testing.T) {
+	f := newFakeAPI(t)
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusMovedPermanently)
+		_, _ = w.Write([]byte(`{"error":"library_redirected","message":"Library /owner/repo has been redirected to this library: /new-owner/new-repo.","redirectUrl":"/new-owner/new-repo"}`))
+	})
+	var stdout, stderr bytes.Buffer
+	exit := run(&stdout, &stderr, []string{"docs", "/owner/repo", "routing", "--tag", "15"})
+	if exit != ExitAPI {
+		t.Errorf("exit %d, want %d", exit, ExitAPI)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout must stay empty, got %q", stdout.String())
+	}
+	want := `c7search docs /new-owner/new-repo "routing" --tag "15"`
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr %q does not suggest %q", stderr.String(), want)
+	}
+}

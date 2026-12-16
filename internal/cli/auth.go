@@ -52,7 +52,27 @@ func newAuthStatusCmd() *cobra.Command {
 				return silentWrap(err)
 			}
 			_, _ = fmt.Fprintln(out, "status: ok")
+			_, _ = fmt.Fprintln(out, usageLine(ctx, c, key))
 			return nil
 		},
 	}
+}
+
+// usageLine describes this month's requests from /api/v2/usage. The
+// endpoint needs a key. A failure is reported, not returned: the key and
+// the API already checked out.
+func usageLine(ctx context.Context, c *client.Client, key string) string {
+	if key == "" {
+		return "usage:  needs an API key"
+	}
+	u, err := c.Usage(ctx)
+	if err != nil {
+		return fmt.Sprintf("usage:  unavailable (%v)", err)
+	}
+	resets := u.UsageResetsAt.UTC().Format("2006-01-02")
+	if u.Member.IncludedInPlan == 0 { // payg includes no requests
+		return fmt.Sprintf("usage:  %d requests this month (%s plan, resets %s)", u.Member.Requests, u.Plan, resets)
+	}
+	return fmt.Sprintf("usage:  %d of %d requests this month (%s plan, resets %s)",
+		u.Member.Requests, u.Member.IncludedInPlan, u.Plan, resets)
 }
