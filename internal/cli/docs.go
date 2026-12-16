@@ -51,7 +51,7 @@ The question is required; the words after the ID are joined into one.`,
 			ctx, cancel := context.WithTimeout(cmd.Context(), client.TimeoutDocs)
 			defer cancel()
 
-			doc, err := fetchDocs(ctx, c, store, resolveAPIKey(cmd), id,
+			doc, err := fetchDocs(ctx, c, store, cacheScope(cmd), id,
 				client.DocsOptions{Topic: question, Format: wireFormat, Version: lib.tag, Language: lib.language})
 			if err != nil {
 				return err
@@ -121,9 +121,9 @@ func warnTokensDeprecated(cmd *cobra.Command) {
 // (matches github.com/intellectronica/agent-skills/skills/context7) with a
 // per-API-key-scoped cache. The cache key includes a "v2" tag so an old
 // disk cache from the v1 era is treated as a clean miss.
-func fetchDocs(ctx context.Context, c *client.Client, store *cache.FS, apiKey, id string, opts client.DocsOptions) (client.Doc, error) {
+func fetchDocs(ctx context.Context, c *client.Client, store *cache.FS, scope, id string, opts client.DocsOptions) (client.Doc, error) {
 	key := cache.Key("docs-v2",
-		apiKeyScope(apiKey),
+		scope,
 		client.NormalizeLibraryID(id),
 		opts.Topic,
 		opts.Format,

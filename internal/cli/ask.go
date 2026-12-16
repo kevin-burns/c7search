@@ -35,7 +35,6 @@ docs.`,
 				return usageErr(errors.New("missing question: c7search ask <question>"))
 			}
 			warnTokensDeprecated(cmd)
-			apiKey := resolveAPIKey(cmd)
 			c := newAPIClient(cmd)
 			store := newCacheStore(cmd)
 
@@ -49,7 +48,7 @@ docs.`,
 			if name == "" {
 				name = question
 			}
-			libs, err := resolveLibraries(ctx, c, store, apiKey, name, question)
+			libs, err := resolveLibraries(ctx, c, store, cacheScope(cmd), name, question)
 			if err != nil {
 				return err
 			}
@@ -78,7 +77,7 @@ docs.`,
 				effectiveTopic = question
 			}
 
-			doc, err := fetchDocs(ctx, c, store, apiKey, pick.ID,
+			doc, err := fetchDocs(ctx, c, store, cacheScope(cmd), pick.ID,
 				client.DocsOptions{Topic: effectiveTopic, Format: wireFormat, Version: lib.tag, Language: lib.language})
 			if err != nil {
 				return err

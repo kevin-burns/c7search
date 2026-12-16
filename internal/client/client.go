@@ -35,6 +35,8 @@ const (
 	TimeoutResolve = 10 * time.Second
 	TimeoutDocs    = 30 * time.Second
 	TimeoutAuth    = 5 * time.Second
+	// TimeoutFetch covers /v3/fetch, which renders a page from the open web.
+	TimeoutFetch = 60 * time.Second
 )
 
 // Options configures a Client. Zero values are usable.
@@ -154,8 +156,10 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			continue
 		}
 
-		// Retryable statuses
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		// Retryable statuses. A 502 page_unavailable from /v3/fetch means the
+		// site blocked the read or the page is not readable: asking again
+		// asks the same site, so it is not retried.
+		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500) && errorCode(resp, body) != "page_unavailable" {
 			lastErr = mapStatusError(resp, body)
 			if attempt < c.maxRetries {
 				continue
@@ -224,10 +228,15 @@ func mapStatusError(resp *http.Response, body []byte) error {
 			}
 		}
 	}
+	code := errorCode(resp, body)
 
 	msg = redact.RedactBearer(redact.RedactURL(msg))
 
 	switch {
+	case resp.StatusCode == http.StatusNotFound && (code == "no_documentation_found" || code == "no_relevant_content"):
+		return fmt.Errorf("%s: %w", msg, ErrNoContent)
+	case resp.StatusCode == http.StatusPaymentRequired, resp.StatusCode == http.StatusUnprocessableEntity:
+		return fmt.Errorf("%s: %w", msg, ErrRefused)
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%s: %w", msg, ErrNotFound)
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
@@ -250,4 +259,18 @@ func mapStatusError(resp *http.Response, body []byte) error {
 	default:
 		return fmt.Errorf("%s: %w", msg, ErrBadRequest)
 	}
+}
+
+// errorCode returns the `error` field of a JSON error body, or "".
+func errorCode(resp *http.Response, body []byte) string {
+	if !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+		return ""
+	}
+	var je struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &je) != nil {
+		return ""
+	}
+	return je.Error
 }

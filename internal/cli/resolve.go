@@ -42,7 +42,7 @@ spaces, for example "react native".`,
 			ctx, cancel := context.WithTimeout(cmd.Context(), client.TimeoutResolve)
 			defer cancel()
 
-			libs, err := resolveLibraries(ctx, c, store, resolveAPIKey(cmd), name, question)
+			libs, err := resolveLibraries(ctx, c, store, cacheScope(cmd), name, question)
 			if err != nil {
 				return err
 			}
@@ -82,11 +82,11 @@ func resolveArgs(cmd *cobra.Command, args []string, libraryName string) (name, q
 // other's cache. Name and question are whitespace-collapsed and lowered so
 // "Next.js  app" hits the same slot as "next.js app"; an empty question is
 // keyed as the name, which is what Search sends.
-func resolveLibraries(ctx context.Context, c *client.Client, store *cache.FS, apiKey, libraryName, question string) ([]client.Library, error) {
+func resolveLibraries(ctx context.Context, c *client.Client, store *cache.FS, scope, libraryName, question string) ([]client.Library, error) {
 	if strings.TrimSpace(question) == "" {
 		question = libraryName
 	}
-	key := cache.Key("search-v2", apiKeyScope(apiKey), normalizeQuery(libraryName), normalizeQuery(question))
+	key := cache.Key("search-v2", scope, normalizeQuery(libraryName), normalizeQuery(question))
 	var cached []client.Library
 	if hit, _ := store.Get(key, &cached); hit {
 		return cached, nil

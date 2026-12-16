@@ -10,8 +10,9 @@ import (
 
 func newCacheCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "cache",
-		Short: "Manage the on-disk response cache",
+		Use:         "cache",
+		Short:       "Manage the on-disk response cache",
+		Annotations: offlineAnnotation,
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "clear",
