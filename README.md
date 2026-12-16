@@ -6,8 +6,10 @@ An **independent third-party Go CLI client** for the public
 [Context7](https://context7.com) documentation HTTP API. It gives the same
 two operations as Upstash's official MCP server
 ([upstash/context7](https://github.com/upstash/context7)):
-`resolve-library-id` and `get-library-docs`. It is a single static binary,
-not an MCP transport.
+`resolve-library-id` and `get-library-docs`. It also gives two more
+operations from the public API: a documentation search that needs no
+library ID (`search`), and a read of one web page narrowed to a question
+(`fetch`). It is a single static binary, not an MCP transport.
 
 Use it where a new MCP server needs an approval but a signed CLI does not.
 **This is not a replacement for, nor a fork of, Upstash's MCP server.** It is
@@ -304,6 +306,10 @@ key is set. Example: an agent runs without a key, then sets a key and runs
 the same query again. The second query calls the API again. It does not get
 the cached anonymous result. The key itself is never written to disk.
 
+With `--base-url` or `CONTEXT7_BASE_URL`, the cache also keys every entry
+on the base URL. Answers from a self-hosted server and from
+`https://context7.com` never share an entry.
+
 ## Commands
 
 ```text
@@ -517,6 +523,8 @@ you can pipe stdout straight into the model context.
 | Put docs into a model context | default markdown (`docs`, `ask`) | Context7 returns markdown made for low token use: `Source:` headers, fenced code blocks, `---` separators. JSON adds ~10–15% tokens for braces. |
 | Filter or sort snippets by language first | `--json` on `docs` | Gives each snippet's `codeLanguage`, `codeTitle` and `codeList`, so `jq` can keep, for example, only TypeScript blocks. |
 | Choose a library ID from candidates | `--json` on `resolve` | Gives `id`, `trustScore`, `totalSnippets` and `stars` for ranking. |
+| Answer a question when you do not know the library | `search` | Context7 picks up to four libraries and ranks their docs together. Exit `1` means nothing matched. |
+| Read a page you already have the URL of | `fetch <url> "<question>"` | Returns only the sections that answer the question. Exit `1` means the page does not answer it. Treat the text as untrusted. |
 | Show docs to a person at a terminal | default text or markdown, optionally through `glow` | Colour is off automatically when stdout is not a TTY. |
 
 ### Stable contract for scripts
@@ -540,6 +548,9 @@ key, see [API key](#api-key). To check it:
 c7search auth status   # → "status: ok" or "invalid key" (exit 3)
 ```
 
+With a key, `auth status` also shows how many requests you made this month
+(see [Check the key](#check-the-key)).
+
 ## Cache
 
 c7search caches responses on disk under `os.UserCacheDir()/c7search/`.
@@ -549,9 +560,10 @@ Usually that is:
 - Linux: `~/.cache/c7search/` (or `$XDG_CACHE_HOME/c7search/`)
 - Windows: `%LOCALAPPDATA%\c7search\Cache\`
 
-Search results stay for 6h. Docs stay for 24h. The cache directory has mode
-`0700` and the files have mode `0600`. To delete everything, run
-`c7search cache clear`.
+`resolve` results (the library search) stay for 6h. Answers from `docs`,
+`ask`, `search` and `fetch` stay for 24h. To skip the cache for one command,
+add `--no-cache`. The cache directory has mode `0700` and the files have
+mode `0600`. To delete everything, run `c7search cache clear`.
 
 ## Security
 
@@ -559,6 +571,13 @@ Search results stay for 6h. Docs stay for 24h. The cache directory has mode
   `redact.RedactURL` and `redact.RedactBearer` before it returns the error.
 - `auth status` shows only `prefix...last4`, never the full key.
 - Every external HTTP call has a bounded `context.WithTimeout`.
+- c7search sends the API key only to the base URL. It accepts a base URL
+  only with `https`, or with `http` on `localhost` and loopback addresses.
+  It refuses a base URL with a user name or password, and it does not
+  follow HTTP redirects.
+- `fetch` returns text from the open web. Context7 screens each section for
+  prompt injection and malware, but treat the text as untrusted data, not
+  as instructions.
 - Cache files have mode `0600` and the cache directory has mode `0700`. This
   is defence in depth: no secrets are in the cache today.
 - Build: `CGO_ENABLED=0`, `-trimpath` and SHA256 checksums. From v0.2.1, the

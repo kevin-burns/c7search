@@ -1,14 +1,15 @@
 ---
 name: c7search
-description: Retrieve up-to-date documentation and code examples for any software library, framework, or API via the Context7 service, using the `c7search` CLI. Use this skill whenever looking up how to use a library or framework, finding current code examples for a specific API or feature, verifying the correct signature or usage of a library function, or checking library behavior that may have changed since the training cutoff — even when the user doesn't name Context7 or c7search explicitly. `c7search` is a single Go binary wrapping Context7's public v2 API with on-disk caching, retries, and predictable exit codes.
+description: Retrieve up-to-date documentation and code examples for any software library, framework, or API via the Context7 service, using the `c7search` CLI. Use this skill whenever looking up how to use a library or framework, finding current code examples for a specific API or feature, verifying the correct signature or usage of a library function, or checking library behavior that may have changed since the training cutoff — even when the user doesn't name Context7 or c7search explicitly. `c7search` is a single Go binary wrapping Context7's public API with on-disk caching, retries, and predictable exit codes.
 ---
 
 # c7search
 
-`c7search` wraps the Context7 v2 documentation API in a single static
-binary. It exposes two operations — resolve a library name to an ID, then
-fetch docs for that ID — with on-disk caching, secret redaction, retries,
-and semantic exit codes. Payload goes to **stdout** (markdown by default,
+`c7search` wraps the Context7 documentation API in a single static
+binary. Its main path is two operations — resolve a library name to an ID,
+then fetch docs for that ID. It can also search docs without an ID
+(`search`) and read one web page narrowed to a question (`fetch`). It adds
+on-disk caching, secret redaction, retries, and semantic exit codes. Payload goes to **stdout** (markdown by default,
 JSON on demand); status messages go to **stderr**, so you can pipe stdout
 straight into the model context without filtering.
 
@@ -158,7 +159,8 @@ fi
 
 ## Tips
 
-- **Cache works.** Search results live 6 h on disk, docs payloads 24 h;
+- **Cache works.** `resolve` results live 6 h on disk; `docs`, `ask`,
+  `search` and `fetch` answers 24 h;
   repeated queries are ~10× faster. Use `--no-cache` only when you need
   fresh data (e.g. a release you just published).
 - **Library IDs accept `/owner/repo` or `owner/repo`.** Leading slashes,
