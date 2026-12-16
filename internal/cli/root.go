@@ -47,6 +47,12 @@ func newRootCmd() *cobra.Command {
 		newCacheCmd(),
 		newVersionCmd(),
 	)
+
+	// Cobra's own argument and flag errors are usage errors: exit 4, as the
+	// README exit-code table says. Without this they fell through classify()
+	// to exit 2, the API-error code.
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
+	wrapArgsAsUsage(root)
 	return root
 }
 

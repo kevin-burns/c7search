@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 
+	"github.com/spf13/cobra"
+
 	"github.com/kevin-burns/c7search/internal/client"
 )
 
@@ -34,6 +36,36 @@ const (
 // "search worked, returned empty" and "search exploded".
 var errNoResults = errors.New("no results")
 
+// errUsage marks a mistake in the command line itself: a missing or extra
+// argument, an unknown flag, a missing question. classify() maps it to
+// ExitUsage. Return such errors before any request is sent.
+var errUsage = errors.New("usage")
+
+// usageErr marks err as a usage error. The message stays the one err gives.
+func usageErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return usageError{err: err}
+}
+
+type usageError struct{ err error }
+
+func (u usageError) Error() string        { return u.err.Error() }
+func (u usageError) Unwrap() error        { return u.err }
+func (u usageError) Is(target error) bool { return target == errUsage }
+
+// wrapArgsAsUsage makes the positional-argument validator of cmd and of
+// every command below it return usage errors.
+func wrapArgsAsUsage(cmd *cobra.Command) {
+	if fn := cmd.Args; fn != nil {
+		cmd.Args = func(c *cobra.Command, args []string) error { return usageErr(fn(c, args)) }
+	}
+	for _, sub := range cmd.Commands() {
+		wrapArgsAsUsage(sub)
+	}
+}
+
 // errSilent wraps another error to suppress run()'s default "error: ..."
 // stderr line. Use it when a command has already printed a user-friendly
 // explanation (e.g. `auth status`) and only needs the exit code mapped.
@@ -59,6 +91,8 @@ func (s silentErr) Is(target error) bool {
 
 func classify(err error) int {
 	switch {
+	case errors.Is(err, errUsage):
+		return ExitUsage
 	case errors.Is(err, errNoResults):
 		return ExitNoResults
 	case errors.Is(err, client.ErrUnauthorized):

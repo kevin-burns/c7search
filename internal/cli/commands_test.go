@@ -229,7 +229,7 @@ func TestDocs_Happy_Text(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
-	if exit := run(&stdout, &bytes.Buffer{}, []string{"docs", "/vercel/next.js"}); exit != 0 {
+	if exit := run(&stdout, &bytes.Buffer{}, []string{"docs", "/vercel/next.js", "routing"}); exit != 0 {
 		t.Fatalf("exit %d", exit)
 	}
 	if !strings.HasPrefix(stdout.String(), "# next.js docs") {
@@ -245,7 +245,7 @@ func TestDocs_NotFound_ExitTwo(t *testing.T) {
 		_, _ = w.Write([]byte("Library not found"))
 	})
 
-	exit := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"docs", "/missing/lib"})
+	exit := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"docs", "/missing/lib", "anything"})
 	if exit != ExitAPI {
 		t.Errorf("expected exit %d, got %d", ExitAPI, exit)
 	}
@@ -265,7 +265,7 @@ func TestDocs_JSONFormat(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
-	if exit := run(&stdout, &bytes.Buffer{}, []string{"--json", "docs", "/a/b"}); exit != 0 {
+	if exit := run(&stdout, &bytes.Buffer{}, []string{"--json", "docs", "/a/b", "hello"}); exit != 0 {
 		t.Fatalf("exit %d", exit)
 	}
 	var got map[string]any
@@ -278,7 +278,161 @@ func TestDocs_JSONFormat(t *testing.T) {
 	}
 }
 
+// The question is required: /v2/context rejects a request without `query`.
+// It is positional (like ctx7 `docs <libraryId> <query>`); words after the
+// ID are joined. --topic is kept as a hidden alias for scripts from v0.2.
+func TestDocs_QuestionSetsQuery(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"positional one word", []string{"docs", "/vercel/next.js", "routing"}, "routing"},
+		{"positional words joined", []string{"docs", "/vercel/next.js", "app", "router"}, "app router"},
+		{"positional quoted", []string{"docs", "/vercel/next.js", "app router"}, "app router"},
+		{"hidden --topic alias", []string{"docs", "/vercel/next.js", "--topic", "routing"}, "routing"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			var got string
+			f.handle(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query().Get("query")
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("ok"))
+			})
+			var stderr bytes.Buffer
+			if exit := run(&bytes.Buffer{}, &stderr, append([]string{"--no-cache"}, tc.args...)); exit != 0 {
+				t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+			}
+			if got != tc.want {
+				t.Errorf("query = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDocs_NoQuestion_UsageNoRequest(t *testing.T) {
+	cases := map[string][]string{
+		"no question":          {"docs", "/vercel/next.js"},
+		"blank question":       {"docs", "/vercel/next.js", "  "},
+		"blank --topic":        {"docs", "/vercel/next.js", "--topic", ""},
+		"question and --topic": {"docs", "/vercel/next.js", "routing", "--topic", "routing"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			var calls int
+			f.handle(func(w http.ResponseWriter, r *http.Request) { calls++ })
+			var stderr bytes.Buffer
+			if exit := run(&bytes.Buffer{}, &stderr, args); exit != ExitUsage {
+				t.Errorf("exit %d, want %d (stderr=%s)", exit, ExitUsage, stderr.String())
+			}
+			if calls != 0 {
+				t.Errorf("expected no request, got %d", calls)
+			}
+			if !strings.Contains(stderr.String(), "error:") {
+				t.Errorf("expected an error line on stderr, got %q", stderr.String())
+			}
+		})
+	}
+}
+
+// --tokens has no effect on /v2/context. It is still accepted so v0.2
+// scripts do not break, but it is hidden, warns on stderr, and is not sent.
+func TestDocsAsk_TokensDeprecated(t *testing.T) {
+	cases := map[string][]string{
+		"docs": {"--no-cache", "docs", "/vercel/next.js", "routing", "--tokens", "4000"},
+		"ask":  {"--no-cache", "ask", "next.js routing", "--tokens", "4000"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			f.handle(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Has("tokens") {
+					t.Errorf("tokens sent: %s", r.URL.RawQuery)
+				}
+				if strings.HasPrefix(r.URL.Path, "/api/v1/search") {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"results":[{"id":"/vercel/next.js","trustScore":10,"totalSnippets":5}]}`))
+					return
+				}
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("ok"))
+			})
+			var stderr bytes.Buffer
+			if exit := run(&bytes.Buffer{}, &stderr, args); exit != 0 {
+				t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "--tokens") || !strings.Contains(stderr.String(), "no effect") {
+				t.Errorf("expected a --tokens deprecation warning on stderr, got %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestDocsAsk_TokensHiddenFromHelp(t *testing.T) {
+	for _, sub := range []string{"docs", "ask"} {
+		var stdout bytes.Buffer
+		if exit := run(&stdout, &bytes.Buffer{}, []string{sub, "--help"}); exit != 0 {
+			t.Fatalf("%s --help exit %d", sub, exit)
+		}
+		if strings.Contains(stdout.String(), "--tokens") {
+			t.Errorf("%s --help still lists --tokens:\n%s", sub, stdout.String())
+		}
+	}
+	var stdout bytes.Buffer
+	_ = run(&stdout, &bytes.Buffer{}, []string{"docs", "--help"})
+	if strings.Contains(stdout.String(), "--topic") {
+		t.Errorf("docs --help still lists --topic:\n%s", stdout.String())
+	}
+}
+
+// Cobra's own usage errors (wrong argument count, unknown flag) are usage
+// errors too: exit 4, as the README exit-code table says. They exited 2
+// up to v0.2.1.
+func TestUsageErrors_ExitFour(t *testing.T) {
+	cases := map[string][]string{
+		"docs without id": {"docs"},
+		"ask without arg": {"ask"},
+		"unknown flag":    {"docs", "/a/b", "x", "--bogus"},
+		"bad flag value":  {"resolve", "x", "--limit", "many"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			if exit := run(&bytes.Buffer{}, &bytes.Buffer{}, args); exit != ExitUsage {
+				t.Errorf("exit %d, want %d", exit, ExitUsage)
+			}
+		})
+	}
+}
+
 // ---- ask -------------------------------------------------------------------
+
+// extractTopic drops stop-words; a question made only of stop-words would
+// leave no query, and /v2/context rejects that. ask falls back to the
+// whole question.
+func TestAsk_StopwordQuestion_StillSendsQuery(t *testing.T) {
+	f := newFakeAPI(t)
+	var got string
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/search") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[{"id":"/a/b","trustScore":10,"totalSnippets":5}]}`))
+			return
+		}
+		got = r.URL.Query().Get("query")
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	var stderr bytes.Buffer
+	if exit := run(&bytes.Buffer{}, &stderr, []string{"--no-cache", "ask", "how do I"}); exit != 0 {
+		t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+	}
+	if got != "how do I" {
+		t.Errorf("query = %q, want the whole question", got)
+	}
+}
 
 func TestAsk_HappyPath(t *testing.T) {
 	f := newFakeAPI(t)
