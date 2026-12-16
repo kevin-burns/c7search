@@ -2,8 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -17,16 +18,24 @@ const docsCacheTTL = 24 * time.Hour
 
 func newDocsCmd() *cobra.Command {
 	var topic string
-	var tokens int
 
 	cmd := &cobra.Command{
-		Use:   "docs <library-id>",
+		Use:   "docs <library-id> <question...>",
 		Short: "Fetch documentation for a Context7 library ID",
-		Long: `Fetch trimmed documentation. Library IDs look like /vercel/next.js or
-@types/node — leading slash optional, case-insensitive.`,
-		Args: cobra.ExactArgs(1),
+		Long: `Fetch documentation that answers a question. Library IDs look like
+/vercel/next.js or @types/node — leading slash optional, case-insensitive.
+The question is required; the words after the ID are joined into one.`,
+		Example: `  c7search docs /vercel/next.js "app router middleware"
+  c7search docs /vercel/next.js routing --json`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
+			question, err := docsQuestion(cmd, args[1:], topic)
+			if err != nil {
+				return err
+			}
+			warnTokensDeprecated(cmd)
+
 			c := newAPIClient(cmd)
 			store := newCacheStore(cmd)
 
@@ -40,16 +49,53 @@ func newDocsCmd() *cobra.Command {
 			defer cancel()
 
 			doc, err := fetchDocs(ctx, c, store, resolveAPIKey(cmd), id,
-				client.DocsOptions{Topic: topic, Tokens: tokens, Format: wireFormat})
+				client.DocsOptions{Topic: question, Format: wireFormat})
 			if err != nil {
 				return err
 			}
 			return output.RenderDoc(cmd.OutOrStdout(), doc, format)
 		},
 	}
-	cmd.Flags().StringVar(&topic, "topic", "", "narrow the docs to a topic (e.g. 'routing')")
-	cmd.Flags().IntVar(&tokens, "tokens", 5000, "approx token budget for the response")
+	// --topic was the only way to give the question up to v0.2.1. It stays
+	// as a hidden alias so those scripts keep working.
+	cmd.Flags().StringVar(&topic, "topic", "", "the question (deprecated: give it after the library ID)")
+	_ = cmd.Flags().MarkHidden("topic")
+	addDeprecatedTokensFlag(cmd)
 	return cmd
+}
+
+// docsQuestion returns the question for `docs`: the words after the library
+// ID, or the hidden --topic. /v2/context requires `query`, so a missing or
+// blank question is a usage error, returned before any request is sent.
+func docsQuestion(cmd *cobra.Command, words []string, topic string) (string, error) {
+	question := strings.TrimSpace(strings.Join(words, " "))
+	if cmd.Flags().Changed("topic") {
+		if question != "" {
+			return "", usageErr(errors.New("give the question once: after the library ID or with --topic, not both"))
+		}
+		question = strings.TrimSpace(topic)
+	}
+	if question == "" {
+		return "", usageErr(errors.New(`missing question: c7search docs <library-id> <question>, e.g. c7search docs /vercel/next.js "app router"`))
+	}
+	return question, nil
+}
+
+// addDeprecatedTokensFlag keeps --tokens parseable for scripts from v0.2.
+// /v2/context has no token budget, so the value is never sent.
+func addDeprecatedTokensFlag(cmd *cobra.Command) {
+	cmd.Flags().Int("tokens", 0, "no effect: /v2/context has no token budget")
+	_ = cmd.Flags().MarkHidden("tokens")
+}
+
+// warnTokensDeprecated writes the --tokens notice to stderr. Not cobra's
+// MarkDeprecated: cobra prints that notice to the out writer once SetOut
+// is called (run() does), and it would land in the docs on stdout.
+func warnTokensDeprecated(cmd *cobra.Command) {
+	if cmd.Flags().Changed("tokens") {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(),
+			"warning: --tokens has no effect and will be removed: the Context7 /v2/context endpoint has no token budget")
+	}
 }
 
 // fetchDocs runs the docs request through the v2 unified context endpoint
@@ -61,7 +107,6 @@ func fetchDocs(ctx context.Context, c *client.Client, store *cache.FS, apiKey, i
 		apiKeyScope(apiKey),
 		client.NormalizeLibraryID(id),
 		opts.Topic,
-		strconv.Itoa(opts.Tokens),
 		opts.Format,
 	)
 	var cached client.Doc

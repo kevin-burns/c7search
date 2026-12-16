@@ -303,7 +303,7 @@ the cached anonymous result. The key itself is never written to disk.
 ```text
 c7search resolve "next.js app router"
 c7search resolve --library-name fastmcp "tool registration"     # v2 search
-c7search docs /vercel/next.js --topic routing --tokens 5000
+c7search docs /vercel/next.js routing                           # the question is required
 c7search ask "how do I do middleware in next.js"
 c7search ask ... --json | jq .
 c7search docs ... | glow -
@@ -332,12 +332,27 @@ Flags for `resolve` only:
 | `--limit N`      | Maximum results to show (`0` = no limit, default `10`)      |
 | `--library-name` | Use `/api/v2/libs/search`. The positional argument becomes the relevance topic. Use this flag when you know the library name. |
 
-Flags for `docs` and `ask` only:
+Arguments for `docs`:
+
+- The first argument is the library ID, for example `/vercel/next.js`.
+- The words after it are the question. The question is required. If you do
+  not give one, the exit code is `4` and c7search sends no request.
+
+Flags for `ask` only:
 
 | Flag             | Description                                                 |
 |------------------|-------------------------------------------------------------|
-| `--topic`        | Narrow to one topic (a semantic query inside the library)   |
-| `--tokens N`     | Approximate token budget for the response (default `5000`)  |
+| `--topic`        | Use this question for the docs. If you do not set it, `ask` makes one from your question. |
+
+Changed in v0.3.0:
+
+- `docs --topic` still works, but it is hidden. Give the question after the
+  library ID.
+- `--tokens` has no effect and will be removed. The Context7 `/v2/context`
+  endpoint has no token budget. c7search writes a warning to stderr when
+  you use it.
+- A missing argument or an unknown flag now gives exit code `4`. Before
+  v0.3.0 it gave `2`.
 
 ### Exit codes
 
@@ -380,13 +395,13 @@ ask Claude about a library, a framework or a specific API.
 ```bash
 LIB=$(c7search resolve --library-name fastmcp "tool registration" --json --limit 1 \
         | jq -r '.[0].id')
-c7search docs "$LIB" --topic "tool registration" --tokens 4000
+c7search docs "$LIB" "tool registration"
 ```
 
 **One step (only when the library name is unambiguous):**
 
 ```bash
-c7search ask "how do I do app router middleware in next.js" --tokens 4000
+c7search ask "how do I do app router middleware in next.js"
 ```
 
 `ask` runs `resolve` and then `docs`. It writes the resolution line
@@ -420,13 +435,6 @@ Tests pin these fields. A change here is a breaking change.
   `snippets[]`. Each snippet has `codeTitle`, `codeLanguage`,
   `codeList[].language` and `codeList[].code`.
 - The exit codes (table above) are part of the contract. Branch on `$?`.
-
-### Token budgets
-
-- Trivia or one API: `--tokens 1500`
-- A walkthrough of one feature: `--tokens 4000–6000` (default 5000)
-- A reference for a whole library: `--tokens 10000+` (the anonymous tier can
-  rate-limit)
 
 ### With a key or without
 

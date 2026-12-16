@@ -12,7 +12,7 @@ import (
 // DocsV2 fetches documentation via the v2 unified context endpoint:
 // GET /api/v2/context?libraryId=X&query=Y&type=txt|json. The libraryId
 // goes in the querystring (not the URL path) and `Topic` becomes the
-// semantic `query` parameter. This matches the public skill at
+// semantic `query` parameter, which the endpoint requires. This matches the public skill at
 // github.com/intellectronica/agent-skills/skills/context7 and the path
 // the upstream MCP server speaks. Prefer this over Docs (v1) for new
 // callers.
@@ -27,17 +27,19 @@ func (c *Client) DocsV2(ctx context.Context, id string, opts DocsOptions) (Doc, 
 	if !strings.HasPrefix(libraryID, "/") {
 		libraryID = "/" + libraryID
 	}
+	// The endpoint requires `query` (OpenAPI 2.0.0): without it the API
+	// answers 400 "expected string, received undefined".
+	topic := strings.TrimSpace(opts.Topic)
+	if topic == "" {
+		return Doc{}, fmt.Errorf("empty query: /v2/context needs a question: %w", ErrBadRequest)
+	}
 	format := normalizeFormat(opts.Format)
 
+	// No `tokens`: /v2/context has no token budget. opts.Tokens is for v1.
 	q := url.Values{}
 	q.Set("libraryId", libraryID)
 	q.Set("type", format)
-	if opts.Topic != "" {
-		q.Set("query", opts.Topic)
-	}
-	if opts.Tokens > 0 {
-		q.Set("tokens", strconv.Itoa(opts.Tokens))
-	}
+	q.Set("query", topic)
 
 	accept := "text/plain"
 	if format == "json" {

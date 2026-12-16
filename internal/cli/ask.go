@@ -16,14 +16,17 @@ import (
 
 func newAskCmd() *cobra.Command {
 	var topic string
-	var tokens int
 
 	cmd := &cobra.Command{
-		Use:   "ask [question]",
+		Use:   "ask <question>",
 		Short: "Resolve+fetch in one shot — find the best library and pull its docs",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			question := strings.Join(args, " ")
+			question := strings.TrimSpace(strings.Join(args, " "))
+			if question == "" {
+				return usageErr(errors.New("missing question: c7search ask <question>"))
+			}
+			warnTokensDeprecated(cmd)
 			apiKey := resolveAPIKey(cmd)
 			c := newAPIClient(cmd)
 			store := newCacheStore(cmd)
@@ -48,13 +51,18 @@ func newAskCmd() *cobra.Command {
 			if format == output.FormatJSON {
 				wireFormat = "json"
 			}
-			effectiveTopic := topic
+			// /v2/context requires a query. extractTopic can return ""
+			// (a question of stop-words only); fall back to the question.
+			effectiveTopic := strings.TrimSpace(topic)
 			if effectiveTopic == "" {
 				effectiveTopic = extractTopic(question)
 			}
+			if effectiveTopic == "" {
+				effectiveTopic = question
+			}
 
 			doc, err := fetchDocs(ctx, c, store, apiKey, pick.ID,
-				client.DocsOptions{Topic: effectiveTopic, Tokens: tokens, Format: wireFormat})
+				client.DocsOptions{Topic: effectiveTopic, Format: wireFormat})
 			if err != nil {
 				return err
 			}
@@ -62,7 +70,7 @@ func newAskCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&topic, "topic", "", "override the auto-derived topic")
-	cmd.Flags().IntVar(&tokens, "tokens", 5000, "approx token budget for the response")
+	addDeprecatedTokensFlag(cmd)
 	return cmd
 }
 

@@ -183,12 +183,46 @@ func TestDocsV2_JSONHappy(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"codeSnippets":[{"codeTitle":"hi","codeLanguage":"go","codeList":[]}]}`))
 	})
-	doc, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Format: "json"})
+	doc, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Topic: "hi", Format: "json"})
 	if err != nil {
 		t.Fatalf("DocsV2: %v", err)
 	}
 	if len(doc.Snippets) != 1 || doc.Snippets[0].CodeTitle != "hi" {
 		t.Errorf("snippets: %+v", doc.Snippets)
+	}
+}
+
+// /v2/context requires `query` (OpenAPI 2.0.0, 2026-12-16): without it the
+// API answers 400 "expected string, received undefined". DocsV2 must refuse
+// an empty or blank topic before it sends anything.
+func TestDocsV2_EmptyTopic_NoRequest(t *testing.T) {
+	for _, topic := range []string{"", "   ", "\t\n"} {
+		var calls int
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls++
+		})
+		_, err := c.DocsV2(context.Background(), "/vercel/next.js", DocsOptions{Topic: topic})
+		if !errors.Is(err, ErrBadRequest) {
+			t.Errorf("topic %q: expected ErrBadRequest, got %v", topic, err)
+		}
+		if calls != 0 {
+			t.Errorf("topic %q: expected no request, got %d", topic, calls)
+		}
+	}
+}
+
+// /v2/context has no `tokens` parameter; sending one is a no-op that
+// misleads the reader of a --debug log. DocsV2 must not send it.
+func TestDocsV2_NoTokensParam(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("tokens") {
+			t.Errorf("tokens sent to /v2/context: %s", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	if _, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Topic: "x", Tokens: 4000}); err != nil {
+		t.Fatalf("DocsV2: %v", err)
 	}
 }
 

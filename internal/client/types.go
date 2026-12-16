@@ -31,8 +31,8 @@ type searchResponse struct {
 
 // DocsOptions tunes a get-library-docs request.
 type DocsOptions struct {
-	Topic  string
-	Tokens int    // 0 → server default
+	Topic  string // required by DocsV2 (sent as `query`)
+	Tokens int    // v1 Docs only; /v2/context has no token budget
 	Format string // "txt" (default), "md" (alias of txt at the API level), or "json"
 }
 

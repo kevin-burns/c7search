@@ -68,7 +68,7 @@ func TestContract_DocsJSON_Snippets(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
-	if exit := run(&stdout, &bytes.Buffer{}, []string{"--json", "docs", "/a/b"}); exit != 0 {
+	if exit := run(&stdout, &bytes.Buffer{}, []string{"--json", "docs", "/a/b", "hello"}); exit != 0 {
 		t.Fatalf("exit=%d", exit)
 	}
 
