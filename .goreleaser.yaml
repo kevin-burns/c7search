@@ -82,6 +82,26 @@ homebrew_casks:
       end
     skip_upload: true
 
+# Sign and notarise the macOS binaries, before they are archived. Off until the
+# MACOS_SIGN_P12 secret exists. Runs on the Linux runner. The certificate is a CI-only
+# Developer ID Application certificate; the notary key is a dedicated App Store Connect
+# Team API key. Certificate and key are base64 contents. Same setup and secret names as
+# kevin-burns/staxdocs (packaging/macos-signing.md there).
+# A bare binary in a .tar.gz cannot carry a stapled ticket: macOS checks online on
+# first run.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 20m # the maximum GoReleaser allows
+
 checksum:
   name_template: 'checksums.txt'
   algorithm: sha256
