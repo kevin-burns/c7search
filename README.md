@@ -29,7 +29,7 @@ public API. If your client supports MCP, use the upstream
 | You have… | Run | Quarantine? |
 |---|---|---|
 | Go ≥ 1.27.5 | `go install github.com/kevin-burns/c7search@latest` | **No** — recommended for macOS |
-| `brew` (when tap is published) | `brew install kevin-burns/tap/c7search` | No — Homebrew clears it |
+| `brew` (once the cask is in the tap) | `brew install --cask kevin-burns/tap/c7search` | No — the cask clears it after install |
 | Just a release `.tar.gz` | Extract, move onto `$PATH`, then on macOS run `xattr -d` + `codesign -` (see below) | Yes — needs the manual step |
 
 The `go install` path is the simplest on macOS because Go-built

@@ -49,6 +49,39 @@ archives:
       - LICENSE*
       - SECURITY.md
 
+# Generates Casks/c7search.rb for the tap (kevin-burns/homebrew-tap). No tap token is set,
+# so skip_upload keeps the cask in dist/homebrew/Casks/ only; it is copied into the tap by
+# a pull request, with the sha256 values of the published release. GoReleaser's stanza
+# order fails brew style: run `brew style --fix` on the copy in the tap, then move each
+# on_arm block above its on_intel block by hand (that offence is not autocorrected).
+homebrew_casks:
+  - name: c7search
+    directory: Casks
+    homepage: https://github.com/kevin-burns/c7search
+    # brew style limits a cask desc to 80 characters.
+    description: "Context7 documentation lookup from the command-line, with JSON output"
+    binaries:
+      - c7search
+    repository:
+      owner: kevin-burns
+      name: homebrew-tap
+    # The binary is ad-hoc signed by the Go linker but not notarised, and Homebrew
+    # quarantines cask downloads, so macOS would refuse to run it. Clear the quarantine
+    # flag after install. Homebrew 7 deprecates the postflight block that
+    # hooks.post.install writes, and GoReleaser has no option for postflight_steps, so the
+    # step goes in custom_block.
+    custom_block: |
+      postflight_steps do
+        on_macos do
+          run "/usr/bin/xattr",
+              args:           ["-d", "com.apple.quarantine", "c7search"],
+              chdir:          ".",
+              writable_paths: ["c7search"],
+              must_succeed:   false
+        end
+      end
+    skip_upload: true
+
 checksum:
   name_template: 'checksums.txt'
   algorithm: sha256
