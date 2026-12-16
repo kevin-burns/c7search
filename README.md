@@ -1,5 +1,7 @@
 # c7search
 
+![c7search: Context7 library docs from the command line, as one static binary](docs/img/social-preview.png)
+
 An **independent third-party Go CLI client** for the public
 [Context7](https://context7.com) documentation HTTP API. It exposes the same
 two operations as Upstash's official MCP server
