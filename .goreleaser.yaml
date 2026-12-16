@@ -65,21 +65,8 @@ homebrew_casks:
     repository:
       owner: kevin-burns
       name: homebrew-tap
-    # The binary is ad-hoc signed by the Go linker but not notarised, and Homebrew
-    # quarantines cask downloads, so macOS would refuse to run it. Clear the quarantine
-    # flag after install. Homebrew 7 deprecates the postflight block that
-    # hooks.post.install writes, and GoReleaser has no option for postflight_steps, so the
-    # step goes in custom_block.
-    custom_block: |
-      postflight_steps do
-        on_macos do
-          run "/usr/bin/xattr",
-              args:           ["-d", "com.apple.quarantine", "c7search"],
-              chdir:          ".",
-              writable_paths: ["c7search"],
-              must_succeed:   false
-        end
-      end
+    # No quarantine step: from v0.2.1 the macOS binaries are signed and notarised
+    # (notarize below), so macOS runs them with the quarantine flag set.
     skip_upload: true
 
 # Sign and notarise the macOS binaries, before they are archived. Off until the
