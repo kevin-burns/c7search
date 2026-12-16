@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// The fixtures in testdata/ are real Context7 responses recorded on
-// 2026-11-23 (search, docs ?type=json, and a 404 error body). They pin
+// The fixtures in testdata/ are real Context7 responses: docs ?type=json
+// and a 404 error body recorded on 2026-11-23, and /api/v2/libs/search
+// (libraryName=cobra) recorded on 2026-12-16. They pin
 // the wire shape this package decodes, and they guard the move from
 // encoding/json (v1) to encoding/json/v2: v2 matches member names
 // case-sensitively and rejects duplicate names, so a field that only
@@ -28,7 +29,7 @@ func TestFixtures_DecodeSameUnderV1AndV2(t *testing.T) {
 		// so "both versions decoded nothing" cannot pass.
 		nonEmpty func(v any) bool
 	}{
-		{"search-cobra.json", func() any { return new(searchResponse) },
+		{"search-v2-cobra.json", func() any { return new(searchResponse) },
 			func(v any) bool { r := v.(*searchResponse); return len(r.Results) > 0 && r.Results[0].ID != "" }},
 		{"context-cobra.json", func() any { return new(docsJSONResponse) },
 			func(v any) bool { r := v.(*docsJSONResponse); return len(r.Snippets) > 0 && r.Snippets[0].CodeID != "" }},

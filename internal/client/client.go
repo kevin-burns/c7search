@@ -1,9 +1,10 @@
-// Package client is the typed HTTP wrapper around context7.com/api/v1.
+// Package client is the typed HTTP wrapper around the Context7 v2 API
+// (context7.com/api/v2, public OpenAPI spec 2.0.0).
 //
 // Two public methods mirror the Context7 MCP server's two tools:
 //
-//	Search(ctx, query)     → resolve-library-id
-//	Docs(ctx, id, opts)    → get-library-docs
+//	Search(ctx, libraryName, query) → resolve-library-id (/api/v2/libs/search)
+//	DocsV2(ctx, id, opts)           → get-library-docs  (/api/v2/context)
 //
 // All external requests run under a bounded context.WithTimeout — a hostile
 // or slow upstream must not be able to wedge the CLI. Errors returned from

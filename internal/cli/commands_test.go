@@ -62,7 +62,7 @@ func (f *fakeAPI) handle(h http.HandlerFunc) { f.handler = h }
 func TestResolve_Happy_Text(t *testing.T) {
 	f := newFakeAPI(t)
 	f.handle(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/search") {
+		if r.URL.Path != "/api/v2/libs/search" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -182,34 +182,101 @@ func TestResolve_CacheHit_SuppressesSecondRequest(t *testing.T) {
 	}
 }
 
-// T12: --library-name routes resolve through the v2 endpoint, passing
-// libraryName separately from the relevance query.
-func TestResolve_LibraryName_RoutesToV2(t *testing.T) {
-	f := newFakeAPI(t)
-	var path string
-	var libraryName, query string
-	f.handle(func(w http.ResponseWriter, r *http.Request) {
-		path = r.URL.Path
-		libraryName = r.URL.Query().Get("libraryName")
-		query = r.URL.Query().Get("query")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"results":[{"id":"/vercel/next.js","trustScore":9}]}`))
-	})
+// resolve <library-name> [question...] (like ctx7 `library <name> [query]`):
+// the first argument is the library name, the words after it are the
+// question. Without a question the name is sent as the query, because the
+// spec requires one. --library-name is a hidden alias from v0.2: with it,
+// every positional word is the question.
+func TestResolve_ArgumentShape(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		wantName  string
+		wantQuery string
+	}{
+		{"name only", []string{"resolve", "next.js"}, "next.js", "next.js"},
+		{"name and question", []string{"resolve", "next.js", "app", "router"}, "next.js", "app router"},
+		{"quoted name", []string{"resolve", "react native", "navigation"}, "react native", "navigation"},
+		{"hidden --library-name", []string{"resolve", "--library-name", "next.js", "app router"}, "next.js", "app router"},
+		{"--library-name, no question", []string{"resolve", "--library-name", "next.js"}, "next.js", "next.js"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			var path, gotName, gotQuery string
+			f.handle(func(w http.ResponseWriter, r *http.Request) {
+				path = r.URL.Path
+				gotName = r.URL.Query().Get("libraryName")
+				gotQuery = r.URL.Query().Get("query")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"results":[{"id":"/vercel/next.js","trustScore":9}]}`))
+			})
+			var stderr bytes.Buffer
+			if exit := run(&bytes.Buffer{}, &stderr, append([]string{"--no-cache"}, tc.args...)); exit != 0 {
+				t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+			}
+			if path != "/api/v2/libs/search" {
+				t.Errorf("path %s", path)
+			}
+			if gotName != tc.wantName || gotQuery != tc.wantQuery {
+				t.Errorf("libraryName=%q query=%q, want %q %q", gotName, gotQuery, tc.wantName, tc.wantQuery)
+			}
+		})
+	}
+}
 
-	exit := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{
-		"resolve", "--library-name", "next.js", "app router",
-	})
-	if exit != 0 {
+func TestResolve_NoName_UsageNoRequest(t *testing.T) {
+	for name, args := range map[string][]string{
+		"no args":            {"resolve"},
+		"blank name":         {"resolve", "  "},
+		"blank library-name": {"resolve", "--library-name", " ", "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			var calls int
+			f.handle(func(w http.ResponseWriter, r *http.Request) { calls++ })
+			if exit := run(&bytes.Buffer{}, &bytes.Buffer{}, args); exit != ExitUsage {
+				t.Errorf("exit %d, want %d", exit, ExitUsage)
+			}
+			if calls != 0 {
+				t.Errorf("expected no request, got %d", calls)
+			}
+		})
+	}
+}
+
+func TestResolve_LibraryNameHiddenFromHelp(t *testing.T) {
+	var stdout bytes.Buffer
+	if exit := run(&stdout, &bytes.Buffer{}, []string{"resolve", "--help"}); exit != 0 {
 		t.Fatalf("exit %d", exit)
 	}
-	if path != "/api/v2/libs/search" {
-		t.Errorf("expected v2 path, got %s", path)
+	if strings.Contains(stdout.String(), "--library-name") {
+		t.Errorf("resolve --help still lists --library-name:\n%s", stdout.String())
 	}
-	if libraryName != "next.js" {
-		t.Errorf("libraryName: %s", libraryName)
-	}
-	if query != "app router" {
-		t.Errorf("query: %s", query)
+}
+
+// No command may call the v1 API any more: it is not in the public spec.
+func TestNoV1Calls(t *testing.T) {
+	f := newFakeAPI(t)
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1") {
+			t.Errorf("v1 call: %s", r.URL.Path)
+		}
+		if r.URL.Path == "/api/v2/libs/search" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[{"id":"/a/b","trustScore":9}]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	for _, args := range [][]string{
+		{"--no-cache", "resolve", "next.js"},
+		{"--no-cache", "ask", "next.js routing"},
+		{"--no-cache", "docs", "/a/b", "routing"},
+		{"--api-key", "ctx7sk-x", "auth", "status"},
+	} {
+		_ = run(&bytes.Buffer{}, &bytes.Buffer{}, args)
 	}
 }
 
@@ -352,7 +419,7 @@ func TestDocsAsk_TokensDeprecated(t *testing.T) {
 				if r.URL.Query().Has("tokens") {
 					t.Errorf("tokens sent: %s", r.URL.RawQuery)
 				}
-				if strings.HasPrefix(r.URL.Path, "/api/v1/search") {
+				if r.URL.Path == "/api/v2/libs/search" {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"results":[{"id":"/vercel/next.js","trustScore":10,"totalSnippets":5}]}`))
 					return
@@ -416,7 +483,7 @@ func TestAsk_StopwordQuestion_StillSendsQuery(t *testing.T) {
 	f := newFakeAPI(t)
 	var got string
 	f.handle(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/v1/search") {
+		if r.URL.Path == "/api/v2/libs/search" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"results":[{"id":"/a/b","trustScore":10,"totalSnippets":5}]}`))
 			return
@@ -434,40 +501,75 @@ func TestAsk_StopwordQuestion_StillSendsQuery(t *testing.T) {
 	}
 }
 
+// ask sends the stop-word-stripped question as libraryName and the whole
+// question as query, then takes the server's first result: v2 ranks with
+// an LLM, so a trust-score re-sort would undo it (live: trust sort picked
+// a deepwiki mirror over /prefecthq/fastmcp).
 func TestAsk_HappyPath(t *testing.T) {
 	f := newFakeAPI(t)
+	var gotName, gotQuery string
 	f.handle(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/api/v1/search"):
+		switch r.URL.Path {
+		case "/api/v2/libs/search":
+			gotName = r.URL.Query().Get("libraryName")
+			gotQuery = r.URL.Query().Get("query")
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"results":[
-				{"id":"/vercel/next.js","trustScore":10,"totalSnippets":50},
-				{"id":"/foo/bar","trustScore":5}
+				{"id":"/prefecthq/fastmcp","trustScore":9.2,"totalSnippets":11581},
+				{"id":"/websites/deepwiki_jlowin_fastmcp","trustScore":9.7,"totalSnippets":940}
 			]}`))
-		case r.URL.Path == "/api/v2/context":
-			if r.URL.Query().Get("libraryId") == "" {
-				t.Errorf("ask should set libraryId, got none")
+		case "/api/v2/context":
+			if got := r.URL.Query().Get("libraryId"); got != "/prefecthq/fastmcp" {
+				t.Errorf("libraryId %q, want the server's first result", got)
 			}
 			if r.URL.Query().Get("query") == "" {
-				t.Errorf("ask should set query (semantic topic), got none")
+				t.Errorf("ask should set query, got none")
 			}
 			w.Header().Set("Content-Type", "text/plain")
-			_, _ = w.Write([]byte("# routing docs"))
+			_, _ = w.Write([]byte("# tool docs"))
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 	})
 
 	var stdout, stderr bytes.Buffer
-	exit := run(&stdout, &stderr, []string{"ask", "how do I do middleware in next.js"})
+	exit := run(&stdout, &stderr, []string{"ask", "how do I register a tool in fastmcp"})
 	if exit != 0 {
 		t.Fatalf("exit %d stderr=%s", exit, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "resolved: /vercel/next.js") {
+	if gotName != "register tool fastmcp" {
+		t.Errorf("libraryName %q, want the stop-word-stripped question", gotName)
+	}
+	if gotQuery != "how do I register a tool in fastmcp" {
+		t.Errorf("query %q, want the whole question", gotQuery)
+	}
+	if !strings.Contains(stderr.String(), "resolved: /prefecthq/fastmcp") {
 		t.Errorf("expected resolution announcement on stderr; got %s", stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "# routing docs") {
+	if !strings.Contains(stdout.String(), "# tool docs") {
 		t.Errorf("docs body missing from stdout: %s", stdout.String())
+	}
+}
+
+func TestAsk_LibraryFlag(t *testing.T) {
+	f := newFakeAPI(t)
+	var gotName string
+	f.handle(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/libs/search" {
+			gotName = r.URL.Query().Get("libraryName")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[{"id":"/reactjs/react.dev","trustScore":10}]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	var stderr bytes.Buffer
+	if exit := run(&bytes.Buffer{}, &stderr, []string{"--no-cache", "ask", "--library", "react", "how to use useEffect cleanup"}); exit != 0 {
+		t.Fatalf("exit %d stderr=%s", exit, stderr.String())
+	}
+	if gotName != "react" {
+		t.Errorf("libraryName %q, want react", gotName)
 	}
 }
 

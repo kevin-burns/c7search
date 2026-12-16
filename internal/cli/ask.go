@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -15,12 +14,20 @@ import (
 )
 
 func newAskCmd() *cobra.Command {
-	var topic string
+	var topic, library string
 
 	cmd := &cobra.Command{
 		Use:   "ask <question>",
 		Short: "Resolve+fetch in one shot — find the best library and pull its docs",
-		Args:  cobra.MinimumNArgs(1),
+		Long: `Find a library for a question and fetch its docs in one step.
+
+ask sends the question, without stop-words, as the library name, and takes
+the first result Context7 ranks for the question. When the library name is
+not clear from the question, give it with --library, or use resolve and
+docs.`,
+		Example: `  c7search ask "how do I do middleware in next.js"
+  c7search ask --library react "how do I clean up in useEffect"`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			question := strings.TrimSpace(strings.Join(args, " "))
 			if question == "" {
@@ -34,14 +41,23 @@ func newAskCmd() *cobra.Command {
 			ctx, cancel := context.WithTimeout(cmd.Context(), client.TimeoutDocs)
 			defer cancel()
 
-			libs, err := resolveLibraries(ctx, c, store, apiKey, question)
+			name := strings.TrimSpace(library)
+			if name == "" {
+				name = extractTopic(question)
+			}
+			if name == "" {
+				name = question
+			}
+			libs, err := resolveLibraries(ctx, c, store, apiKey, name, question)
 			if err != nil {
 				return err
 			}
-			pick, err := pickBest(libs)
-			if err != nil {
-				return err
+			// Keep the server's order: /v2/libs/search ranks for the
+			// question with an LLM. A trust-score re-sort undoes that.
+			if len(libs) == 0 {
+				return errNoResults
 			}
+			pick := libs[0]
 
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "resolved: %s  (trust=%.1f, snippets=%d)\n",
 				pick.ID, pick.TrustScore, pick.TotalSnippets)
@@ -70,29 +86,9 @@ func newAskCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&topic, "topic", "", "override the auto-derived topic")
+	cmd.Flags().StringVar(&library, "library", "", "the library name to search for (default: made from the question)")
 	addDeprecatedTokensFlag(cmd)
 	return cmd
-}
-
-// pickBest chooses the library with the highest trust score. Ties broken by
-// snippet count, then star count.
-func pickBest(libs []client.Library) (client.Library, error) {
-	if len(libs) == 0 {
-		return client.Library{}, errNoResults
-	}
-	sort.SliceStable(libs, func(i, j int) bool {
-		if libs[i].TrustScore != libs[j].TrustScore {
-			return libs[i].TrustScore > libs[j].TrustScore
-		}
-		if libs[i].TotalSnippets != libs[j].TotalSnippets {
-			return libs[i].TotalSnippets > libs[j].TotalSnippets
-		}
-		return libs[i].Stars > libs[j].Stars
-	})
-	if libs[0].TrustScore == 0 && libs[0].TotalSnippets == 0 {
-		return client.Library{}, errors.New("no library with trust or snippet data")
-	}
-	return libs[0], nil
 }
 
 // extractTopic is a simple heuristic that picks meaningful tokens out of a

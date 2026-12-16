@@ -301,10 +301,11 @@ the cached anonymous result. The key itself is never written to disk.
 ## Commands
 
 ```text
-c7search resolve "next.js app router"
-c7search resolve --library-name fastmcp "tool registration"     # v2 search
+c7search resolve next.js                                        # library name
+c7search resolve fastmcp tool registration                      # name, then a question
 c7search docs /vercel/next.js routing                           # the question is required
 c7search ask "how do I do middleware in next.js"
+c7search ask --library react "how do I clean up in useEffect"
 c7search ask ... --json | jq .
 c7search docs ... | glow -
 
@@ -325,12 +326,18 @@ c7search version            # build version, commit, date
 | `--debug`        | Verbose log on stderr (secrets redacted)                    |
 | `--version`      | Print the version and exit                                  |
 
+Arguments for `resolve`:
+
+- The first argument is the library name, for example `next.js`. Quote a
+  name that has spaces: `"react native"`.
+- The words after it are an optional question. Context7 uses it to rank
+  the results.
+
 Flags for `resolve` only:
 
 | Flag             | Description                                                 |
 |------------------|-------------------------------------------------------------|
 | `--limit N`      | Maximum results to show (`0` = no limit, default `10`)      |
-| `--library-name` | Use `/api/v2/libs/search`. The positional argument becomes the relevance topic. Use this flag when you know the library name. |
 
 Arguments for `docs`:
 
@@ -342,7 +349,21 @@ Flags for `ask` only:
 
 | Flag             | Description                                                 |
 |------------------|-------------------------------------------------------------|
+| `--library`      | The library name to search for. If you do not set it, `ask` uses your question without stop-words. |
 | `--topic`        | Use this question for the docs. If you do not set it, `ask` makes one from your question. |
+
+Changed in v0.4.0:
+
+- `resolve` and `ask` use `/api/v2/libs/search`. c7search no longer calls
+  `/api/v1`, which is not in the public Context7 API spec.
+- The first argument of `resolve` is the library name. Before v0.4.0 the
+  whole argument was a free-form query. `resolve --library-name` still
+  works, but it is hidden.
+- `ask` takes the first result in the order Context7 ranks for the
+  question. Before v0.4.0 it took the result with the highest trust score.
+- `resolve --json` no longer has the `score`, `vip` and `verified` fields.
+  The v2 endpoint does not return them. The fields in
+  [Stable contract for scripts](#stable-contract-for-scripts) do not change.
 
 Changed in v0.3.0:
 
@@ -393,28 +414,26 @@ ask Claude about a library, a framework or a specific API.
 **Two steps (more control):**
 
 ```bash
-LIB=$(c7search resolve --library-name fastmcp "tool registration" --json --limit 1 \
-        | jq -r '.[0].id')
+LIB=$(c7search resolve fastmcp "tool registration" --json --limit 1 | jq -r '.[0].id')
 c7search docs "$LIB" "tool registration"
 ```
 
-**One step (only when the library name is unambiguous):**
+**One step:**
 
 ```bash
-c7search ask "how do I do app router middleware in next.js"
+c7search ask --library next.js "how do I do app router middleware"
 ```
 
 `ask` runs `resolve` and then `docs`. It writes the resolution line
-(`resolved: /vercel/next.js  (trust=9.5, snippets=2352)`) to **stderr**, so
+(`resolved: /vercel/next.js  (trust=9.7, snippets=9011)`) to **stderr**, so
 you can pipe stdout straight into the model context.
 
-> **For agents: use the two-step recipe.** `ask` uses free-form v1 search and
-> takes the hit with the highest trust score. If your question matches
-> another well-trusted library, it can resolve to the wrong one. Example:
-> "register a tool in fastmcp" can resolve to a Go DI library, because
-> "register tool" matches that library strongly. `resolve --library-name`
-> fixes the library first, and `docs` then fetches it. That path uses only
-> the v2 endpoints and resolves predictably.
+> **For agents: give the library name.** Context7 searches by library name.
+> Without `--library`, `ask` uses your question without stop-words as the
+> name, and the result can be a different library. Example: "how do I
+> clean up in useEffect in react" can resolve to an unrelated library, but
+> `ask --library react` resolves to `/reactjs/react.dev`. To see the
+> candidates before you fetch, use the two-step recipe.
 
 ### Output formats for agents
 
