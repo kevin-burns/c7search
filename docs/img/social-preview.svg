@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#111418"/>
+  <rect x="0" y="0" width="1280" height="6" fill="#4cc9b0"/>
+
+  <text x="72" y="170" font-family="Menlo" font-weight="bold" font-size="92" fill="#f5f7fa">c7search</text>
+  <text font-family="Helvetica Neue, Helvetica, Arial" font-size="34" fill="#d6dde6">
+    <tspan x="72" y="240">Current library docs from</tspan>
+    <tspan x="72" y="284">Context7, as one static</tspan>
+    <tspan x="72" y="328">binary. No MCP server needed.</tspan>
+  </text>
+  <rect x="72" y="362" width="540" height="52" rx="26" fill="none" stroke="#4cc9b0" stroke-width="2"/>
+  <text x="342" y="396" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial" font-weight="bold" font-size="22" fill="#f5f7fa">Independent client · not affiliated with Upstash</text>
+  <text font-family="Helvetica Neue, Helvetica, Arial" font-size="22" fill="#8b98a8">
+    <tspan x="72" y="466">macOS (signed) · Linux · Windows · JSON output</tspan>
+    <tspan x="72" y="496">stdout for the payload, stderr for status.</tspan>
+  </text>
+  <text x="72" y="580" font-family="Menlo" font-size="22" fill="#4cc9b0">brew install --cask kevin-burns/tap/c7search</text>
+
+  <rect x="700" y="92" width="508" height="448" rx="14" fill="#181c22" stroke="#2a313b" stroke-width="2"/>
+  <g font-family="Menlo" font-size="16" xml:space="preserve">
+    <text x="728" y="140" fill="#6b7685"># find a library ID</text>
+    <text x="728" y="168" fill="#f5f7fa"><tspan fill="#4cc9b0">$ </tspan>c7search resolve "next.js"</text>
+
+    <text x="728" y="208" fill="#6b7685"># fetch its docs on one topic</text>
+    <text x="728" y="236" fill="#f5f7fa"><tspan fill="#4cc9b0">$ </tspan>c7search docs /vercel/next.js \</text>
+    <text x="728" y="258" fill="#f5f7fa">    --topic routing</text>
+
+    <text x="728" y="298" fill="#6b7685"># resolve and fetch in one step</text>
+    <text x="728" y="326" fill="#f5f7fa"><tspan fill="#4cc9b0">$ </tspan>c7search ask "next.js middleware"</text>
+
+    <text x="728" y="366" fill="#6b7685"># check the API key</text>
+    <text x="728" y="394" fill="#f5f7fa"><tspan fill="#4cc9b0">$ </tspan>c7search auth status</text>
+
+    <text x="728" y="434" fill="#6b7685"># pipe it anywhere</text>
+    <text x="728" y="462" fill="#f5f7fa"><tspan fill="#4cc9b0">$ </tspan>c7search ask ... --json | jq .</text>
+  </g>
+  <text x="728" y="508" font-family="Helvetica Neue, Helvetica, Arial" font-size="18" fill="#8b98a8">Same public API as the Context7 MCP server.</text>
+</svg>
