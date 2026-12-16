@@ -314,6 +314,8 @@ c7search ask "how do I do middleware in next.js"
 c7search ask --library react "how do I clean up in useEffect"
 c7search ask ... --json | jq .
 c7search docs ... | glow -
+c7search search "how do I add middleware in next.js"            # no library ID needed
+c7search fetch https://go.dev/doc/modules/version-numbers "major version suffix"
 
 c7search auth status        # show the key source and connectivity
 c7search cache path         # print the on-disk cache directory
@@ -330,7 +332,14 @@ c7search version            # build version, commit, date
 | `--json`         | Same as `--format json`                                     |
 | `--no-cache`     | Do not use the on-disk cache for this command               |
 | `--debug`        | Verbose log on stderr (secrets redacted)                    |
+| `--base-url URL` | Use another Context7 server, for example a self-hosted one. Overrides `$CONTEXT7_BASE_URL`. Default `https://context7.com` |
 | `--version`      | Print the version and exit                                  |
+
+The base URL must use `https`, because c7search sends the API key to it.
+Plain `http` is accepted only for `localhost` and loopback addresses. A
+URL with a user name or password is refused. A bad value gives exit code
+`4` before any request. Answers from different base URLs are cached
+separately.
 
 Arguments for `resolve`:
 
@@ -367,6 +376,34 @@ If a library has moved too many times, Context7 serves no docs. c7search
 then writes the new library ID and the command to run to stderr, and the
 exit code is `2`.
 
+Arguments and flags for `search`:
+
+- All arguments are the question. `search` needs no library ID: Context7
+  picks up to four libraries for the question and ranks their docs together.
+- `--library NAME` points it at a library: a name such as `next.js` or an
+  ID such as `/vercel/next.js`. Repeat it for up to four libraries.
+- `--tag` and `--language` work as for `docs`.
+- `--broad` adds more sections of the best-matching pages (about 3,500
+  tokens). Use it when a question needs several facts.
+- If no documentation matches, the exit code is `1`.
+
+Arguments and flags for `fetch`:
+
+- The first argument is the URL of a public web page. The words after it
+  are an optional question.
+- With a question, only the sections of the page that answer it come back.
+  If the page does not answer it, the exit code is `1`: try another page.
+- Without a question, the page comes in slices. The end of each slice says
+  which `--offset` to use for the next one.
+- `--tokens N` sets the most tokens to return (100 to 10000). The default
+  is 1000 with a question and 5000 without.
+- The page comes from the open web, not from the Context7 index. Context7
+  screens it for prompt injection, but treat the text as untrusted data.
+
+With `--json`, `search` and `fetch` print Context7's own JSON unchanged.
+That shape belongs to Context7, so it is not part of the
+[stable contract](#stable-contract-for-scripts).
+
 Flags for `ask` only:
 
 | Flag             | Description                                                 |
@@ -376,6 +413,11 @@ Flags for `ask` only:
 
 Changed in v0.5.0:
 
+- New commands: `search` (`/v3/search`) and `fetch` (`/v3/fetch`).
+- New global flag `--base-url` and variable `CONTEXT7_BASE_URL`.
+- A spending-limit answer (402) and an answer that Context7 refuses to
+  serve (422, for example a library that is too large) give exit code `2`.
+  Before v0.5.0 they gave `4`.
 - New flags on `docs` and `ask`: `--tag` and `--language`.
 - `auth status` shows this month's requests when a key is set.
 - A library that moved too many times gives exit code `2` and the new
@@ -412,8 +454,8 @@ Changed in v0.3.0:
 | Code | Meaning                            |
 |------|------------------------------------|
 | 0    | OK                                 |
-| 1    | No results                         |
-| 2    | API error (5xx, rate-limited, 404) |
+| 1    | No results, or nothing on the page answers the question |
+| 2    | API error (5xx, rate-limited, 404, spending limit, refused) |
 | 3    | Auth error (401/403)               |
 | 4    | Usage error or bad request         |
 
@@ -421,8 +463,9 @@ Changed in v0.3.0:
 
 `c7search` replaces the curl-and-jq recipe in the Context7
 [agent skill][skill]. It calls the same v2 endpoints (`/api/v2/libs/search`,
-`/api/v2/context`). It adds an on-disk cache, secret redaction, retries with
-bounded backoff and predictable exit codes.
+`/api/v2/context`), and also `/api/v3/search` and `/api/v3/fetch`. It adds
+an on-disk cache, secret redaction, retries with bounded backoff and
+predictable exit codes.
 
 [skill]: https://github.com/intellectronica/agent-skills/blob/main/skills/context7/SKILL.md
 

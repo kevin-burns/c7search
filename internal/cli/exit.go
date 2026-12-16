@@ -93,7 +93,7 @@ func classify(err error) int {
 	switch {
 	case errors.Is(err, errUsage):
 		return ExitUsage
-	case errors.Is(err, errNoResults):
+	case errors.Is(err, errNoResults), errors.Is(err, client.ErrNoContent):
 		return ExitNoResults
 	case errors.Is(err, client.ErrUnauthorized):
 		return ExitAuth

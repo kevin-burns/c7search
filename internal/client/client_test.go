@@ -415,3 +415,154 @@ func TestRedirectWithoutURL_IsServerError(t *testing.T) {
 		t.Errorf("expected ErrServer, got %v", err)
 	}
 }
+
+// ---- /v3/search and /v3/fetch -----------------------------------------------
+
+func TestSearchDocs_Params(t *testing.T) {
+	var got url.Values
+	var path, accept string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path, got, accept = r.URL.Path, r.URL.Query(), r.Header.Get("Accept")
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Library: /vercel/next.js\n..."))
+	})
+	res, err := c.SearchDocs(context.Background(), SearchDocsOptions{
+		Query: "middleware", Libraries: []string{"next.js", "/prefecthq/fastmcp"},
+		Version: "15", Language: "TypeScript", Broad: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/api/v3/search" {
+		t.Errorf("path %s", path)
+	}
+	if got.Get("query") != "middleware" || got.Get("version") != "15" || got.Get("language") != "TypeScript" ||
+		got.Get("context") != "broad" || got.Get("type") != "txt" {
+		t.Errorf("params %s", got.Encode())
+	}
+	if libs := got["library"]; len(libs) != 2 || libs[0] != "next.js" || libs[1] != "/prefecthq/fastmcp" {
+		t.Errorf("library %v", libs)
+	}
+	if accept != "text/plain" || res.Format != "txt" || !strings.HasPrefix(string(res.Body), "Library:") {
+		t.Errorf("accept=%q res=%+v", accept, res)
+	}
+}
+
+func TestSearchDocs_OptionalParamsOmitted(t *testing.T) {
+	var got url.Values
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"codeSnippets":[],"infoSnippets":[]}`))
+	})
+	res, err := c.SearchDocs(context.Background(), SearchDocsOptions{Query: "x", Format: "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"library", "version", "language", "context"} {
+		if got.Has(k) {
+			t.Errorf("%s sent: %s", k, got.Encode())
+		}
+	}
+	if got.Get("type") != "json" || res.Format != "json" {
+		t.Errorf("type %q format %q", got.Get("type"), res.Format)
+	}
+}
+
+func TestSearchDocs_EmptyQuery_NoRequest(t *testing.T) {
+	var calls int
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
+	if _, err := c.SearchDocs(context.Background(), SearchDocsOptions{Query: "  "}); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("expected ErrBadRequest, got %v", err)
+	}
+	if calls != 0 {
+		t.Errorf("calls %d", calls)
+	}
+}
+
+func TestFetch_Params(t *testing.T) {
+	var got url.Values
+	var path string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path, got = r.URL.Path, r.URL.Query()
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Source: https://go.dev/doc/x\n"))
+	})
+	if _, err := c.Fetch(context.Background(), FetchOptions{URL: "https://go.dev/doc/x", Query: "major version", Tokens: 500, Offset: 800}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/api/v3/fetch" || got.Get("url") != "https://go.dev/doc/x" || got.Get("query") != "major version" ||
+		got.Get("tokens") != "500" || got.Get("offset") != "800" || got.Get("type") != "txt" {
+		t.Errorf("path %s params %s", path, got.Encode())
+	}
+	if _, err := c.Fetch(context.Background(), FetchOptions{URL: "https://go.dev/doc/x"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"query", "tokens", "offset"} {
+		if got.Has(k) {
+			t.Errorf("%s sent when unset: %s", k, got.Encode())
+		}
+	}
+}
+
+func TestFetch_EmptyURL_NoRequest(t *testing.T) {
+	var calls int
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
+	if _, err := c.Fetch(context.Background(), FetchOptions{URL: " "}); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("expected ErrBadRequest, got %v", err)
+	}
+	if calls != 0 {
+		t.Errorf("calls %d", calls)
+	}
+}
+
+// Error codes recorded live on 2026-12-16 or taken from the spec. "Nothing
+// answers" is ErrNoContent (a result, not a failure); a missing page is
+// ErrNotFound; 402 and 422 are refusals, not the caller's usage mistake.
+func TestErrorCodes(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   error
+		not    error
+	}{
+		{404, `{"error":"no_documentation_found","message":"No documentation library matched the request."}`, ErrNoContent, ErrNotFound},
+		{404, `{"error":"no_relevant_content","message":"The page does not appear to answer the question."}`, ErrNoContent, ErrNotFound},
+		{404, `{"error":"page_not_found","message":"The page does not exist (it returned HTTP 404)."}`, ErrNotFound, ErrNoContent},
+		{402, `{"error":"spending_limit_exceeded","message":"Monthly spending limit of $5.00 reached."}`, ErrRefused, ErrBadRequest},
+		{422, `{"error":"unsafe_content","message":"looks like a prompt injection"}`, ErrRefused, ErrBadRequest},
+		{422, `{"error":"library_too_large","message":"Library /owner/repo is too large to process."}`, ErrRefused, ErrBadRequest},
+	}
+	for _, tc := range cases {
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		})
+		_, err := c.Fetch(context.Background(), FetchOptions{URL: "https://example.com/"})
+		if !errors.Is(err, tc.want) || errors.Is(err, tc.not) {
+			t.Errorf("%d %s: got %v, want %v and not %v", tc.status, tc.body, err, tc.want, tc.not)
+		}
+	}
+}
+
+// 502 page_unavailable means the site blocked the read or the page is not
+// readable. Retrying asks the same site again, so it is not retried.
+func TestFetch_PageUnavailable_NotRetried(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":"page_unavailable","message":"The site blocked the request."}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := New(Options{BaseURL: srv.URL, HTTPClient: srv.Client(), MaxRetries: 2})
+	_, err := c.Fetch(context.Background(), FetchOptions{URL: "https://example.com/"})
+	if !errors.Is(err, ErrServer) {
+		t.Errorf("expected ErrServer, got %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("calls %d, want 1", calls)
+	}
+}

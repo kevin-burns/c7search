@@ -38,6 +38,15 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().String("format", "", "output format: text | md | json")
 	root.PersistentFlags().Bool("no-cache", false, "bypass on-disk cache for this invocation")
 	root.PersistentFlags().Bool("debug", false, "verbose stderr logging (secrets redacted)")
+	root.PersistentFlags().String("base-url", "", "Context7 API base URL (overrides $CONTEXT7_BASE_URL; default https://context7.com)")
+	// Check the base URL once, before any command sends the API key to it.
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if offline(cmd) {
+			return nil
+		}
+		_, err := resolveBaseURL(cmd)
+		return err
+	}
 
 	root.AddCommand(
 		newResolveCmd(),
@@ -46,6 +55,8 @@ func newRootCmd() *cobra.Command {
 		newAuthCmd(),
 		newCacheCmd(),
 		newVersionCmd(),
+		newSearchCmd(),
+		newFetchCmd(),
 	)
 
 	// Cobra's own argument and flag errors are usage errors: exit 4, as the
@@ -115,9 +126,11 @@ func debugFlag(cmd *cobra.Command) bool {
 
 // newAPIClient is the shared factory; tests can replace it.
 var newAPIClient = func(cmd *cobra.Command) *client.Client {
+	base, _ := resolveBaseURL(cmd) // checked in PersistentPreRunE
 	return client.New(client.Options{
-		APIKey: resolveAPIKey(cmd),
-		Logger: newDebugLogger(cmd),
+		BaseURL: base,
+		APIKey:  resolveAPIKey(cmd),
+		Logger:  newDebugLogger(cmd),
 	})
 }
 
