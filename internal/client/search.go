@@ -45,3 +45,20 @@ func (c *Client) Verify(ctx context.Context) error {
 	_, err := c.Search(ctx, "react", "")
 	return err
 }
+
+// Usage returns this month's request count for the member who owns the
+// API key: GET /api/v2/usage?days=1. The endpoint needs a key, and calls
+// to it do not count as requests.
+func (c *Client) Usage(ctx context.Context) (Usage, error) {
+	q := url.Values{}
+	q.Set("days", "1")
+	_, body, err := c.do(ctx, "GET", "/api/v2/usage", q, "application/json")
+	if err != nil {
+		return Usage{}, err
+	}
+	var u Usage
+	if err := json.Unmarshal(body, &u); err != nil {
+		return Usage{}, fmt.Errorf("decode usage response: %w", err)
+	}
+	return u, nil
+}

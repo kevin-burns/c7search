@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ const docsCacheTTL = 24 * time.Hour
 
 func newDocsCmd() *cobra.Command {
 	var topic string
+	var lib libraryOpts
 
 	cmd := &cobra.Command{
 		Use:   "docs <library-id> <question...>",
@@ -26,6 +28,7 @@ func newDocsCmd() *cobra.Command {
 /vercel/next.js or @types/node — leading slash optional, case-insensitive.
 The question is required; the words after the ID are joined into one.`,
 		Example: `  c7search docs /vercel/next.js "app router middleware"
+  c7search docs /vercel/next.js routing --tag 15.4.3 --language TypeScript
   c7search docs /vercel/next.js routing --json`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -49,7 +52,7 @@ The question is required; the words after the ID are joined into one.`,
 			defer cancel()
 
 			doc, err := fetchDocs(ctx, c, store, resolveAPIKey(cmd), id,
-				client.DocsOptions{Topic: question, Format: wireFormat})
+				client.DocsOptions{Topic: question, Format: wireFormat, Version: lib.tag, Language: lib.language})
 			if err != nil {
 				return err
 			}
@@ -61,7 +64,23 @@ The question is required; the words after the ID are joined into one.`,
 	cmd.Flags().StringVar(&topic, "topic", "", "the question (deprecated: give it after the library ID)")
 	_ = cmd.Flags().MarkHidden("topic")
 	addDeprecatedTokensFlag(cmd)
+	lib.addFlags(cmd)
 	return cmd
+}
+
+// libraryOpts are the /v2/context options that docs and ask share.
+type libraryOpts struct {
+	tag      string
+	language string
+}
+
+// addFlags registers --tag and --language. The version flag is --tag, as in
+// ctx7: --version is the CLI's own flag.
+func (o *libraryOpts) addFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&o.tag, "tag", "",
+		`library version your project uses, e.g. 15.4.3 or ^15.4.3 ("latest" = current docs)`)
+	cmd.Flags().StringVar(&o.language, "language", "",
+		"rank code examples in this language first, e.g. TypeScript (a preference, not a filter)")
 }
 
 // docsQuestion returns the question for `docs`: the words after the library
@@ -108,6 +127,8 @@ func fetchDocs(ctx context.Context, c *client.Client, store *cache.FS, apiKey, i
 		client.NormalizeLibraryID(id),
 		opts.Topic,
 		opts.Format,
+		opts.Version,
+		opts.Language,
 	)
 	var cached client.Doc
 	if hit, _ := store.Get(key, &cached); hit {
@@ -115,8 +136,26 @@ func fetchDocs(ctx context.Context, c *client.Client, store *cache.FS, apiKey, i
 	}
 	doc, err := c.DocsV2(ctx, id, opts)
 	if err != nil {
+		var moved *client.MovedError
+		if errors.As(err, &moved) {
+			return client.Doc{}, fmt.Errorf("%w\nthe library moved; new ID: %s\nrun: %s",
+				err, moved.To, movedDocsCommand(moved.To, opts))
+		}
 		return client.Doc{}, fmt.Errorf("fetch docs for %s: %w", client.NormalizeLibraryID(id), err)
 	}
 	_ = store.Put(key, docsCacheTTL, doc)
 	return doc, nil
+}
+
+// movedDocsCommand is the docs command to run for a library that moved,
+// with the options of the failed request.
+func movedDocsCommand(to string, opts client.DocsOptions) string {
+	parts := []string{"c7search docs", to, strconv.Quote(opts.Topic)}
+	if opts.Version != "" {
+		parts = append(parts, "--tag", strconv.Quote(opts.Version))
+	}
+	if opts.Language != "" {
+		parts = append(parts, "--language", strconv.Quote(opts.Language))
+	}
+	return strings.Join(parts, " ")
 }

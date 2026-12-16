@@ -15,6 +15,7 @@ import (
 
 func newAskCmd() *cobra.Command {
 	var topic, library string
+	var lib libraryOpts
 
 	cmd := &cobra.Command{
 		Use:   "ask <question>",
@@ -78,7 +79,7 @@ docs.`,
 			}
 
 			doc, err := fetchDocs(ctx, c, store, apiKey, pick.ID,
-				client.DocsOptions{Topic: effectiveTopic, Format: wireFormat})
+				client.DocsOptions{Topic: effectiveTopic, Format: wireFormat, Version: lib.tag, Language: lib.language})
 			if err != nil {
 				return err
 			}
@@ -88,6 +89,7 @@ docs.`,
 	cmd.Flags().StringVar(&topic, "topic", "", "override the auto-derived topic")
 	cmd.Flags().StringVar(&library, "library", "", "the library name to search for (default: made from the question)")
 	addDeprecatedTokensFlag(cmd)
+	lib.addFlags(cmd)
 	return cmd
 }
 

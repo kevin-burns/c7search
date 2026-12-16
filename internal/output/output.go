@@ -113,11 +113,15 @@ func RenderDoc(w io.Writer, doc client.Doc, f Format) error {
 	case FormatJSON:
 		// Prefer the structured snippets if we have them; otherwise wrap text.
 		if len(doc.Snippets) > 0 {
-			return writeJSON(w, map[string]any{
+			m := map[string]any{
 				"libraryId": doc.LibraryID,
 				"format":    "json",
 				"snippets":  doc.Snippets,
-			})
+			}
+			if doc.Version != nil {
+				m["version"] = doc.Version
+			}
+			return writeJSON(w, m)
 		}
 		return writeJSON(w, map[string]any{
 			"libraryId": doc.LibraryID,

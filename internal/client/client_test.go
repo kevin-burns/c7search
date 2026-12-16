@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -276,5 +277,141 @@ func TestNormalizeLibraryID(t *testing.T) {
 		if got := NormalizeLibraryID(c.in); got != c.want {
 			t.Errorf("NormalizeLibraryID(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// --tag and --language map to /v2/context `version` and `language`. Both
+// are optional and are only sent when set.
+func TestDocsV2_VersionAndLanguage(t *testing.T) {
+	var got url.Values
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	})
+	if _, err := c.DocsV2(context.Background(), "/vercel/next.js", DocsOptions{Topic: "x", Version: "^15.0.0", Language: "TypeScript"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("version") != "^15.0.0" || got.Get("language") != "TypeScript" {
+		t.Errorf("version=%q language=%q", got.Get("version"), got.Get("language"))
+	}
+	if _, err := c.DocsV2(context.Background(), "/vercel/next.js", DocsOptions{Topic: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Has("version") || got.Has("language") {
+		t.Errorf("empty options must not be sent: %s", got.Encode())
+	}
+}
+
+// Shape recorded live on 2026-12-16 (version=15.0.0 on /vercel/next.js).
+func TestDocsV2_JSONVersionAndServedID(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"libraryId":"/vercel/next.js@15.0.0",
+			"version":{"libraryId":"/vercel/next.js/v15.0.8","requested":"15.0.0","served":"v15.0.8","status":"verified"},
+			"codeSnippets":[{"codeTitle":"t","codeLanguage":"ts","codeList":[]}],"infoSnippets":[]}`))
+	})
+	doc, err := c.DocsV2(context.Background(), "/vercel/next.js", DocsOptions{Topic: "x", Version: "15.0.0", Format: "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.LibraryID != "/vercel/next.js@15.0.0" {
+		t.Errorf("LibraryID %q, want the served ID from the response", doc.LibraryID)
+	}
+	if doc.Version == nil || doc.Version.Served != "v15.0.8" || doc.Version.Status != "verified" || doc.Version.Requested != "15.0.0" {
+		t.Errorf("Version %+v", doc.Version)
+	}
+}
+
+// A 301 library_redirected means the library moved more than three times
+// or in a loop, and no docs are served. Do not follow it: return the next
+// ID so the caller can tell the user (as ctx7 does).
+func TestDocsV2_Redirected(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusMovedPermanently)
+		_, _ = w.Write([]byte(`{"error":"library_redirected","message":"Library /owner/repo has been redirected to this library: /new-owner/new-repo.","redirectUrl":"/new-owner/new-repo"}`))
+	})
+	_, err := c.DocsV2(context.Background(), "/owner/repo", DocsOptions{Topic: "x"})
+	var moved *MovedError
+	if !errors.As(err, &moved) || moved.To != "/new-owner/new-repo" {
+		t.Fatalf("expected MovedError to /new-owner/new-repo, got %v", err)
+	}
+	if !errors.Is(err, ErrMoved) {
+		t.Errorf("errors.Is(err, ErrMoved) = false")
+	}
+}
+
+// The default HTTP client must not follow a redirect on its own: a 301
+// with a Location header would otherwise turn into a 200 from elsewhere.
+func TestNew_DefaultClientDoesNotFollowRedirects(t *testing.T) {
+	var followed bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+			_, _ = w.Write([]byte("elsewhere"))
+			return
+		}
+		w.Header().Set("Location", "/elsewhere")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusMovedPermanently)
+		_, _ = w.Write([]byte(`{"error":"library_redirected","message":"moved","redirectUrl":"/a/b"}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := New(Options{BaseURL: srv.URL, MaxRetries: 0})
+	_, err := c.DocsV2(context.Background(), "/x/y", DocsOptions{Topic: "x"})
+	if followed {
+		t.Error("the default client followed the redirect")
+	}
+	if !errors.Is(err, ErrMoved) {
+		t.Errorf("expected ErrMoved, got %v", err)
+	}
+}
+
+// GET /api/v2/usage (bearer only). days=1 keeps the daily list short;
+// calls to it do not count as requests.
+func TestUsage(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/usage" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		if r.URL.Query().Get("days") != "1" {
+			t.Errorf("days %q", r.URL.Query().Get("days"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":"free","usageResetsAt":"2026-11-01T00:00:00.000Z",
+			"member":{"requests":412,"includedInPlan":1000},
+			"teamspace":{"extraRequests":0,"extraCostUsd":0,"spendingLimitUsd":null,"daily":[]}}`))
+	})
+	u, err := c.Usage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Plan != "free" || u.Member.Requests != 412 || u.Member.IncludedInPlan != 1000 {
+		t.Errorf("usage %+v", u)
+	}
+	if !u.UsageResetsAt.Equal(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("usageResetsAt %v", u.UsageResetsAt)
+	}
+}
+
+func TestUsage_Unauthorized(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"unauthorized","message":"Authentication required."}`))
+	})
+	if _, err := c.Usage(context.Background()); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("expected ErrUnauthorized, got %v", err)
+	}
+}
+
+func TestRedirectWithoutURL_IsServerError(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusFound)
+	})
+	_, err := c.DocsV2(context.Background(), "/a/b", DocsOptions{Topic: "x"})
+	if !errors.Is(err, ErrServer) || errors.Is(err, ErrMoved) {
+		t.Errorf("expected ErrServer, got %v", err)
 	}
 }

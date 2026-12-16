@@ -272,10 +272,16 @@ $ c7search auth status
 key:    ctx7sk...XXXX
 source: $CONTEXT7_API_KEY
 status: ok
+usage:  412 of 1000 requests this month (free plan, resets 2026-11-01)
 ```
 
 The `key` line shows only `prefix...last4`. If you see `status: invalid key`,
 the API returned 401 and the exit code is `3`.
+
+The `usage` line comes from the Context7 `/api/v2/usage` endpoint. This
+call does not count as a request. The endpoint needs a key, so without a
+key the line is `usage:  needs an API key`. If the usage call fails, the
+line says `unavailable` and the exit code does not change.
 
 ### Check that the key does not leak
 
@@ -345,12 +351,38 @@ Arguments for `docs`:
 - The words after it are the question. The question is required. If you do
   not give one, the exit code is `4` and c7search sends no request.
 
+Flags for `docs` and `ask`:
+
+| Flag             | Description                                                 |
+|------------------|-------------------------------------------------------------|
+| `--tag V`        | The library version your project uses, for example `15.4.3`, or `^15.4.3` copied from a package file. `latest` gives the current docs. If Context7 has no docs for that version, it serves the nearest version it has. |
+| `--language L`   | Show code examples in this language first, for example `TypeScript`. Context7 still returns other examples when it has none in that language. |
+
+The version flag is `--tag` because `--version` prints the c7search version.
+With `--json`, `docs` adds a `version` object when Context7 reports the
+version it served: `requested`, `served`, `status` (`verified` or
+`unverified`) and `libraryId`.
+
+If a library has moved too many times, Context7 serves no docs. c7search
+then writes the new library ID and the command to run to stderr, and the
+exit code is `2`.
+
 Flags for `ask` only:
 
 | Flag             | Description                                                 |
 |------------------|-------------------------------------------------------------|
 | `--library`      | The library name to search for. If you do not set it, `ask` uses your question without stop-words. |
 | `--topic`        | Use this question for the docs. If you do not set it, `ask` makes one from your question. |
+
+Changed in v0.5.0:
+
+- New flags on `docs` and `ask`: `--tag` and `--language`.
+- `auth status` shows this month's requests when a key is set.
+- A library that moved too many times gives exit code `2` and the new
+  library ID on stderr. Before v0.5.0 c7search did not recognise that
+  answer.
+- The docs cache key includes `--tag` and `--language`. Docs cached by
+  v0.4.x are fetched again once.
 
 Changed in v0.4.0:
 
@@ -452,7 +484,8 @@ Tests pin these fields. A change here is a breaking change.
   `title`, `description`, `trustScore`, `totalSnippets` and `stars`.
 - `docs --json` returns an object with `libraryId`, `format` and
   `snippets[]`. Each snippet has `codeTitle`, `codeLanguage`,
-  `codeList[].language` and `codeList[].code`.
+  `codeList[].language` and `codeList[].code`. A `version` object is
+  added only when Context7 reports the version it served.
 - The exit codes (table above) are part of the contract. Branch on `$?`.
 
 ### With a key or without

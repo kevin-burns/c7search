@@ -86,6 +86,18 @@ c7search docs "$LIB" "server actions" --json \
   | jq '.snippets[] | select(.codeLanguage | test("typescript|ts"))'
 ```
 
+**Docs for the version the project uses.** Read the version from the
+project's package file and pass it with `--tag` (a range like `^15.4.3`
+works). Context7 serves the nearest indexed version when it has no docs
+for that one:
+
+```bash
+c7search docs /vercel/next.js "middleware" --tag 15.4.3
+```
+
+**Code examples in the project's language first:** `--language TypeScript`
+(a preference, not a filter).
+
 ## Output format
 
 Default markdown is what Context7 token-optimizes for LLMs (`Source:`

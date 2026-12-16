@@ -38,6 +38,12 @@ func (c *Client) DocsV2(ctx context.Context, id string, opts DocsOptions) (Doc, 
 	q.Set("libraryId", libraryID)
 	q.Set("type", format)
 	q.Set("query", topic)
+	if v := strings.TrimSpace(opts.Version); v != "" {
+		q.Set("version", v)
+	}
+	if l := strings.TrimSpace(opts.Language); l != "" {
+		q.Set("language", l)
+	}
 
 	accept := "text/plain"
 	if format == "json" {
@@ -56,6 +62,12 @@ func (c *Client) DocsV2(ctx context.Context, id string, opts DocsOptions) (Doc, 
 			return Doc{}, fmt.Errorf("decode docs v2 response: %w", err)
 		}
 		doc.Snippets = dr.Snippets
+		doc.Version = dr.Version
+		// The served ID differs from the requested one when the library
+		// moved (the API follows up to three moves) or a version was named.
+		if dr.LibraryID != "" {
+			doc.LibraryID = dr.LibraryID
+		}
 	} else {
 		doc.Body = string(body)
 	}
